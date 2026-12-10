@@ -284,6 +284,9 @@ public class MainActivity extends Activity {
         mp.leftMargin = dp(16);
         top.addView(modeText, mp);
         statusText = text("", 18, AMBER);
+        statusText.setOnClickListener(v -> {   // tap the "IQ mode is OFF" warning to fix it
+            if (!radio.demo && radio.catConnected && (radio.looksMono || radio.iq == 0)) ctl.setIq(true);
+        });
         LinearLayout.LayoutParams sp = wrap();
         sp.leftMargin = dp(16);
         top.addView(statusText, sp);
@@ -534,6 +537,9 @@ public class MainActivity extends Activity {
                 v -> Settings.SPEED_NAMES[2 - v]);
         slider(col, "3D tilt (low / overhead)", 0, 100, () -> set.tilt, v -> set.tilt = v, v -> v + "%");
         slider(col, "3D peak height", 0, 100, () -> set.height, v -> set.height = v, v -> v + "%");
+        toggle(col, "Turn the QMX's IQ mode on when the app connects", set.autoIqOn, v -> set.autoIqOn = v);
+        toggle(col, "Turn IQ mode off when leaving the app (ready for WSJT-X)", set.autoIqOff,
+                v -> set.autoIqOff = v);
         toggle(col, "Hide the QMX's fixed spurs", set.hideSpurs, v -> set.hideSpurs = v);
         toggle(col, "Automatic I/Q balance", set.iqBalance, v -> set.iqBalance = v);
         toggle(col, "Swap I and Q (if signals move the wrong way)", set.swapIq, v -> set.swapIq = v);
@@ -659,6 +665,20 @@ public class MainActivity extends Activity {
             lp.bottomMargin = dp(6);
             box.addView(b, lp);
         }
+        if (!radio.demo && radio.catConnected) {
+            boolean on = radio.iq == 1;
+            Button iq = button(on ? "IQ mode: On" : "IQ mode: Off", v -> {
+                ctl.setIq(!on);
+                pw.dismiss();
+                updateTopBar();
+            });
+            iq.setTextSize(20);
+            iq.setBackground(rounded(on ? BTN_ON : BTN));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(10);
+            box.addView(iq, lp);
+        }
         pw.setElevation(dp(8));
         pw.setOnDismissListener(() -> modeMenu = null);
         modeMenu = pw;
@@ -711,8 +731,9 @@ public class MainActivity extends Activity {
             st = "DEMO signals";
             col = AMBER;
         } else if (radio.catConnected && radio.audioConnected) {
-            st = radio.looksMono ? "QMX connected - IQ mode is OFF" : "QMX connected";
-            col = radio.looksMono ? AMBER : GREEN;
+            boolean off = radio.looksMono || radio.iq == 0;
+            st = off ? "IQ mode is OFF - tap to turn on" : "QMX connected";
+            col = off ? AMBER : GREEN;
         } else if (radio.audioConnected) {
             st = "Audio OK - waiting for CAT";
             col = AMBER;

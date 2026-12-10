@@ -411,7 +411,7 @@ final class OverlayView extends View {
         if (radio.demo) return null;
         boolean data = System.currentTimeMillis() - radio.lastDataMs < 1500;
         if (!data) return "Plug in the QMX (USB) - or turn on Demo in Settings";
-        if (radio.looksMono) return "Left and right audio are identical - switch the QMX to IQ mode";
+        if (radio.looksMono) return "IQ mode is off - tap the amber note at the top to turn it on";
         return null;
     }
 

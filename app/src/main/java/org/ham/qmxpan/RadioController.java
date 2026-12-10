@@ -15,9 +15,10 @@ import java.util.regex.Pattern;
 
 /**
  * Talks CAT to the QMX: polls the dial frequency and mode, and sends tune
- * requests. Only ever sends FA/FB (frequency), FR; (which VFO) and MD (mode query, or
- * setting the mode when the operator picks one) - never anything that transmits or
- * changes other settings.
+ * requests. Only ever sends FA/FB (frequency), FR; (which VFO), MD (mode query, or
+ * setting the mode when the operator picks one) and Q9 (IQ mode on/off; the QMX does
+ * not save it) - never anything that transmits or changes other settings.
+ * Note: MD8 would start an SWR tune (transmit), so it is never sent.
  */
 final class RadioController {
     static final String ACTION_USB_PERMISSION = "org.ham.qmxpan.USB_PERMISSION";
@@ -26,6 +27,7 @@ final class RadioController {
     private static final Pattern FA = Pattern.compile("F[AB](\\d{11});");
     private static final Pattern FR = Pattern.compile("FR(\\d);");
     private static final Pattern MD = Pattern.compile("MD(\\d);");
+    private static final Pattern Q9 = Pattern.compile("Q9(\\d);");
 
     private final Context ctx;
     private final UsbManager usb;
@@ -33,6 +35,8 @@ final class RadioController {
     private final RadioState radio;
     private final AtomicLong pendingTune = new AtomicLong(-1);
     private final java.util.concurrent.atomic.AtomicInteger pendingMode =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final java.util.concurrent.atomic.AtomicInteger pendingIq =
             new java.util.concurrent.atomic.AtomicInteger(-1);
     private volatile boolean running;
     private volatile boolean permissionAsked;
@@ -82,6 +86,13 @@ final class RadioController {
         if (!set.demo) pendingMode.set(md);
     }
 
+    /** Turns the QMX's IQ mode on or off (CAT Q9; lasts until the radio is switched off). */
+    void setIq(boolean on) {
+        if (set.demo) return;
+        radio.iq = on ? 1 : 0;
+        pendingIq.set(on ? 1 : 0);
+    }
+
     static UsbDevice findQmx(UsbManager usb) {
         // Exact QMX first; otherwise another QRP Labs (same vendor ID) device with a serial port.
         UsbDevice similar = null;
@@ -114,6 +125,7 @@ final class RadioController {
                 frSupported = true;
                 frMisses = 0;
                 lastMd = 0;
+                if (set.autoIqOn) pendingIq.set(1);
             }
             try {
                 long now = System.currentTimeMillis();
@@ -125,7 +137,16 @@ final class RadioController {
                     sleep(30);
                     continue;
                 }
+                int iq = pendingIq.getAndSet(-1);
+                if (iq >= 0) {
+                    port.write("Q9" + iq + ";");
+                    Log.i(TAG, "IQ mode " + (iq == 1 ? "on" : "off"));
+                    lastMd = now;
+                    sleep(30);
+                    continue;
+                }
                 int md = pendingMode.getAndSet(-1);
+                if (md == 8) md = -1;   // never: that is SWR tune (transmits)
                 if (md >= 0) {
                     port.write("MD" + md + ";");
                     Log.i(TAG, "mode set to " + RadioState.modeName(md));
@@ -137,6 +158,8 @@ final class RadioController {
                     lastMd = now;
                     Matcher m = MD.matcher(port.query("MD;", 300));
                     if (m.find()) radio.mode = Integer.parseInt(m.group(1));
+                    Matcher q = Q9.matcher(port.query("Q9;", 300));
+                    if (q.find()) radio.iq = Integer.parseInt(q.group(1));
                     if (frSupported) {
                         String fr = port.query("FR;", 300);
                         Matcher f = FR.matcher(fr);
@@ -178,7 +201,16 @@ final class RadioController {
                 sleep(500);
             }
         }
+        if (port != null && set.autoIqOff && radio.iq == 1) {   // leave the radio ready for WSJT-X etc.
+            try {
+                port.write("Q90;");
+                Log.i(TAG, "IQ mode off (app closing)");
+                sleep(50);
+            } catch (IOException ignored) {
+            }
+        }
         closePort();
+        radio.iq = -1;
     }
 
     private void openPort() {

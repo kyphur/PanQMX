@@ -7,6 +7,8 @@ final class RadioState {
     volatile int mode = 2;
     /** Receive VFO: 0 = A, 1 = B. */
     volatile int vfo = 0;
+    /** QMX IQ mode as last read over CAT (Q9): 1 on, 0 off, -1 not known. */
+    volatile int iq = -1;
     volatile boolean catConnected;
     volatile boolean audioConnected;
     volatile boolean demo;
