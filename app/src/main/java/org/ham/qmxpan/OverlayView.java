@@ -11,6 +11,9 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -22,6 +25,14 @@ final class OverlayView extends View {
     private final RadioState radio;
     private final PanRenderer renderer;
     private final RadioController ctl;
+    private final SpotFetcher spots;
+    /** Tag rectangles from the last draw, with their frequencies, for tap-to-tune. */
+    private final List<RectF> tagRects = new ArrayList<>();
+    private final List<Long> tagHz = new ArrayList<>();
+    private final Paint tagFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tagText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tagLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tagRing = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float dens;
     private final int slop;
 
@@ -43,12 +54,14 @@ final class OverlayView extends View {
     private double dragAccHz;
     private long lastDragSend;
 
-    OverlayView(Context c, Settings set, RadioState radio, PanRenderer renderer, RadioController ctl) {
+    OverlayView(Context c, Settings set, RadioState radio, PanRenderer renderer, RadioController ctl,
+                SpotFetcher spots) {
         super(c);
         this.set = set;
         this.radio = radio;
         this.renderer = renderer;
         this.ctl = ctl;
+        this.spots = spots;
         dens = c.getResources().getDisplayMetrics().density;
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
 
@@ -79,6 +92,14 @@ final class OverlayView extends View {
         markBox.setColor(Color.WHITE);
         markBox.setStyle(Paint.Style.STROKE);
         markBox.setStrokeWidth(1.5f * dens);
+        tagText.setTextSize(15 * dens);
+        tagText.setTextAlign(Paint.Align.CENTER);
+        tagText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tagText.setColor(0xFF0B0E12);
+        tagLine.setStrokeWidth(dens);
+        tagRing.setStyle(Paint.Style.STROKE);
+        tagRing.setStrokeWidth(2.5f * dens);
+        tagRing.setColor(Color.WHITE);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -165,6 +186,8 @@ final class OverlayView extends View {
                 c.drawText(freqLabel(f, step), q[0], q[1] + 24 * dens, label);
             }
         }
+
+        drawSpots(c, lay, lo, hi, dialHz);
 
         String message = statusMessage();
         if (message != null) {
@@ -256,6 +279,70 @@ final class OverlayView extends View {
         return Math.max(x0, Math.min(x1, x));
     }
 
+    // ------------------------------------------------------------------ spots
+
+    static int spotColour(String src) {
+        if (SpotFetcher.SRC_POTA.equals(src)) return 0xFF66BB6A;
+        if (SpotFetcher.SRC_WWFF.equals(src)) return 0xFFC6E05A;
+        return 0xFF4FC3F7;
+    }
+
+    /** Call-sign tags in rows along the top of the plot, each with a line down to its frequency. */
+    private void drawSpots(Canvas c, ViewGeom.Layout lay, double lo, double hi, long dialHz) {
+        tagRects.clear();
+        tagHz.clear();
+        RectF area = lay.plot3d != null ? lay.plot3d : lay.spec;
+        if (area == null) return;
+        ViewGeom.Geo3D g = renderer.geo;
+        List<SpotFetcher.Spot> list = new ArrayList<>();
+        for (SpotFetcher.Spot s : spots.spots()) {
+            if (s.hz < lo || s.hz > hi) continue;
+            if (SpotFetcher.SRC_DX.equals(s.source) && !set.showDx) continue;
+            if (SpotFetcher.SRC_POTA.equals(s.source) && !set.showPota) continue;
+            if (SpotFetcher.SRC_WWFF.equals(s.source) && !set.showWwff) continue;
+            list.add(s);
+        }
+        list.sort((a, b) -> Long.compare(a.hz, b.hz));
+        float rowH = 30 * dens, pad = 8 * dens, gap = 6 * dens;
+        int rows = 4;
+        float[] rowEnd = new float[rows];
+        Arrays.fill(rowEnd, -1e9f);
+        for (SpotFetcher.Spot s : list) {
+            float x, footY;
+            if (lay.plot3d != null && g != null) {
+                float[] p = g.project(lay.plot3d, fx(s.hz, lo, hi), 0, 0);
+                x = p[0];
+                footY = p[1];
+            } else if (lay.plot3d == null) {
+                x = xOf(area, s.hz, lo, hi);
+                footY = area.bottom;
+            } else {
+                continue;
+            }
+            float w = tagText.measureText(s.call) + 2 * pad;
+            int row = -1;
+            for (int r = 0; r < rows; r++) {
+                if (x - w / 2 > rowEnd[r] + gap) {
+                    row = r;
+                    break;
+                }
+            }
+            if (row < 0) continue;
+            rowEnd[row] = x + w / 2;
+            float top = area.top + 6 * dens + row * (rowH + 4 * dens);
+            RectF t = new RectF(x - w / 2, top, x + w / 2, top + rowH);
+            int col = spotColour(s.source);
+            tagLine.setColor((col & 0x00FFFFFF) | 0x99000000);
+            c.drawLine(x, t.bottom, x, footY, tagLine);
+            tagFill.setColor(col);
+            c.drawRoundRect(t, 8 * dens, 8 * dens, tagFill);
+            if (Math.abs(s.hz - dialHz) < 500) c.drawRoundRect(t, 8 * dens, 8 * dens, tagRing);
+            c.drawText(s.call, t.centerX(), t.centerY() + 5.5f * dens, tagText);
+            tagRects.add(t);
+            tagHz.add(s.hz);
+        }
+    }
+
     private String statusMessage() {
         if (radio.demo) return null;
         boolean data = System.currentTimeMillis() - radio.lastDataMs < 1500;
@@ -342,6 +429,16 @@ final class OverlayView extends View {
                 return true;
             case MotionEvent.ACTION_UP:
                 if (!dragging) {
+                    for (int i = 0; i < tagRects.size(); i++) {
+                        RectF t = tagRects.get(i);
+                        if (t.left - slop < e.getX() && e.getX() < t.right + slop
+                                && t.top - slop < e.getY() && e.getY() < t.bottom + slop) {
+                            ctl.tune(tagHz.get(i));
+                            invalidate();
+                            performClick();
+                            return true;
+                        }
+                    }
                     double f = freqAt(e.getX(), e.getY());
                     if (!Double.isNaN(f)) {
                         int round = RadioState.isCw(radio.mode) ? 10 : 100;

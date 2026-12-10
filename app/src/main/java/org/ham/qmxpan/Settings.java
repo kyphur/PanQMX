@@ -27,7 +27,14 @@ final class Settings {
     /** Index into BandPlan.CLASS_NAMES (0 = Extra). */
     volatile int licence = 0;
 
+    volatile boolean showDx = true;
+    volatile boolean showPota = true;
+    volatile boolean showWwff = true;
+
     void load(SharedPreferences p) {
+        showDx = p.getBoolean("showDx", showDx);
+        showPota = p.getBoolean("showPota", showPota);
+        showWwff = p.getBoolean("showWwff", showWwff);
         showPlan = p.getBoolean("showPlan", showPlan);
         showDigiMarks = p.getBoolean("showDigiMarks", showDigiMarks);
         licence = p.getInt("licence", licence);
@@ -60,6 +67,9 @@ final class Settings {
                 .putBoolean("swapIq", swapIq)
                 .putBoolean("demo", demo)
                 .putBoolean("showPlan", showPlan)
+                .putBoolean("showDx", showDx)
+                .putBoolean("showPota", showPota)
+                .putBoolean("showWwff", showWwff)
                 .putBoolean("showDigiMarks", showDigiMarks)
                 .putInt("licence", licence)
                 .apply();

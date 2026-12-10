@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private SpectrumEngine engine;
     private RadioController ctl;
+    private SpotFetcher spotFetcher;
     private AudioManager am;
     private GLSurfaceView gl;
     private OverlayView overlay;
@@ -126,6 +127,7 @@ public class MainActivity extends Activity {
         am = getSystemService(AudioManager.class);
         engine = new SpectrumEngine(set, radio);
         ctl = new RadioController(this, set, radio);
+        spotFetcher = new SpotFetcher(set);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(BG);
@@ -164,6 +166,7 @@ public class MainActivity extends Activity {
         hideSystemBars();
         gl.onResume();
         engine.start();
+        spotFetcher.start();
         ctl.start();
         lastAudioTry = 0;
         ui.post(tick);
@@ -174,6 +177,7 @@ public class MainActivity extends Activity {
         resumed = false;
         ui.removeCallbacks(tick);
         engine.stop();
+        spotFetcher.stop();
         radio.audioConnected = false;
         ctl.stop();
         gl.onPause();
@@ -305,7 +309,7 @@ public class MainActivity extends Activity {
         gl.setPreserveEGLContextOnPause(true);
         gl.setRenderer(renderer);
         area.addView(gl);
-        overlay = new OverlayView(this, set, radio, renderer, ctl);
+        overlay = new OverlayView(this, set, radio, renderer, ctl, spotFetcher);
         area.addView(overlay);
         settingsPanel = buildSettings();
         settingsPanel.setVisibility(View.GONE);
@@ -369,6 +373,9 @@ public class MainActivity extends Activity {
                 v -> BandPlan.CLASS_NAMES[v]);
         toggle(col, "Show band plan bar", set.showPlan, v -> set.showPlan = v);
         toggle(col, "Show FT8 / FT4 markers", set.showDigiMarks, v -> set.showDigiMarks = v);
+        toggle(col, "Spots: DX cluster (DXSummit) - blue", set.showDx, v -> set.showDx = v);
+        toggle(col, "Spots: POTA parks - green", set.showPota, v -> set.showPota = v);
+        toggle(col, "Spots: WWFF - lime", set.showWwff, v -> set.showWwff = v);
         slider(col, "Contrast (dB range shown)", 20, 90, () -> set.contrastDb, v -> set.contrastDb = v,
                 v -> v + " dB");
         slider(col, "Noise floor (darker / brighter)", -20, 20, () -> -set.floorOffsetDb,
