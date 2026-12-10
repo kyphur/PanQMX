@@ -35,6 +35,9 @@ final class Settings {
     volatile boolean showWwff = true;
     volatile boolean cwDecode = false;
     volatile boolean ftxDecode = false;
+    /** Master switch: FT8/FT4 transmit controls only work when this is on. */
+    volatile boolean allowTx = false;
+    volatile String myCall = "N4IEE", myGrid = "EM64";
     /** Keep FT8/FT4 DT near zero by adjusting the timing after each slot. */
     volatile boolean ftxAutoTime = true;
     /** Timing correction in ms (audio is this much older than its time stamp). */
@@ -49,6 +52,9 @@ final class Settings {
         showWwff = p.getBoolean("showWwff", showWwff);
         cwDecode = p.getBoolean("cwDecode", cwDecode);
         ftxDecode = p.getBoolean("ftxDecode", ftxDecode);
+        allowTx = p.getBoolean("allowTx", allowTx);
+        myCall = p.getString("myCall", myCall);
+        myGrid = p.getString("myGrid", myGrid);
         ftxAutoTime = p.getBoolean("ftxAutoTime", ftxAutoTime);
         ftxTimeCorrMs = p.getInt("ftxTimeCorrMs", ftxTimeCorrMs);
         autoIqOn = p.getBoolean("autoIqOn", autoIqOn);
@@ -93,6 +99,9 @@ final class Settings {
                 .putBoolean("showWwff", showWwff)
                 .putBoolean("cwDecode", cwDecode)
                 .putBoolean("ftxDecode", ftxDecode)
+                .putBoolean("allowTx", allowTx)
+                .putString("myCall", myCall)
+                .putString("myGrid", myGrid)
                 .putBoolean("ftxAutoTime", ftxAutoTime)
                 .putInt("ftxTimeCorrMs", ftxTimeCorrMs)
                 .putBoolean("autoIqOn", autoIqOn)

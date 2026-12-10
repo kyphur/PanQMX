@@ -9,6 +9,10 @@ final class RadioState {
     volatile int vfo = 0;
     /** QMX IQ mode as last read over CAT (Q9): 1 on, 0 off, -1 not known. */
     volatile int iq = -1;
+    /** True while the app has the radio transmitting (FT8/FT4). */
+    volatile boolean transmitting;
+    /** Last transmit problem, for the UI ("" if none). */
+    volatile String txError = "";
     volatile boolean catConnected;
     volatile boolean audioConnected;
     volatile boolean demo;

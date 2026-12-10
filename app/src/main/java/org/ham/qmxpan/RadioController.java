@@ -15,10 +15,14 @@ import java.util.regex.Pattern;
 
 /**
  * Talks CAT to the QMX: polls the dial frequency and mode, and sends tune
- * requests. Only ever sends FA/FB (frequency), FR; (which VFO), MD (mode query, or
- * setting the mode when the operator picks one) and Q9 (IQ mode on/off; the QMX does
- * not save it) - never anything that transmits or changes other settings.
- * Note: MD8 would start an SWR tune (transmit), so it is never sent.
+ * requests: FA/FB (frequency), FR; (which VFO), MD (mode query, or setting the mode when
+ * the operator picks one) and Q9 (IQ mode on/off; the QMX does not save it).
+ *
+ * Transmits ONLY when the operator has enabled FT8/FT4 transmit: TX; then one TA
+ * (tone) command per symbol, then TA0; and RX;. Before that the QMX's CAT timeout
+ * (QB1; QC2;) is switched on, so if the app stops talking the radio returns to
+ * receive by itself within 2 s. Note: MD8 would start an SWR tune (transmit), so it
+ * is never sent.
  */
 final class RadioController {
     static final String ACTION_USB_PERMISSION = "org.ham.qmxpan.USB_PERMISSION";
@@ -93,6 +97,92 @@ final class RadioController {
         pendingIq.set(on ? 1 : 0);
     }
 
+    /** One FT8/FT4 transmission waiting to go out. */
+    static final class TxJob {
+        final byte[] tones;
+        final double toneHz, symbolSec, audioHz;
+        final long startWallMs;
+        final String text;
+
+        TxJob(byte[] tones, boolean ft4, double audioHz, long startWallMs, String text) {
+            this.tones = tones;
+            this.symbolSec = ft4 ? 0.048 : 0.160;
+            this.toneHz = 1 / symbolSec;
+            this.audioHz = audioHz;
+            this.startWallMs = startWallMs;
+            this.text = text;
+        }
+    }
+
+    private final java.util.concurrent.atomic.AtomicReference<TxJob> pendingTx =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private volatile boolean haltTx;
+
+    /** Queues a transmission (replaces any not yet started). */
+    void transmit(TxJob job) {
+        haltTx = false;
+        pendingTx.set(job);
+    }
+
+    /** Stops any transmission now and drops anything queued. */
+    void halt() {
+        pendingTx.set(null);
+        haltTx = true;
+    }
+
+    /** Runs one transmission on the CAT thread. Always ends in receive. */
+    private void runTx(TxJob job) throws IOException {
+        if (radio.mode != 6) {
+            radio.txError = "Not sent: put the QMX in DIGI mode to transmit FT8/FT4";
+            Log.w(TAG, radio.txError);
+            return;
+        }
+        long lateMs = System.currentTimeMillis() - job.startWallMs;
+        if (lateMs > 1500) {   // missed the slot: never send a badly timed transmission
+            Log.w(TAG, "TX skipped: " + lateMs + " ms late");
+            return;
+        }
+        radio.txError = "";
+        try {
+            port.write("QB1;QC2;");   // radio returns to RX by itself if we go quiet for 2 s
+            // wait for the start, staying responsive to Halt
+            while (System.currentTimeMillis() < job.startWallMs - 40) {
+                if (haltTx || !running) return;
+                sleep(5);
+            }
+            if (haltTx || !running) return;
+            port.write("TX;");
+            radio.transmitting = true;
+            Log.i(TAG, "TX start: " + job.text + " @ " + Math.round(job.audioHz) + " Hz");
+            long t0 = job.startWallMs;
+            // skip any symbols already past if we are a little late
+            for (int k = 0; k < job.tones.length; k++) {
+                long due = t0 + Math.round(k * job.symbolSec * 1000);
+                long nextDue = t0 + Math.round((k + 1) * job.symbolSec * 1000);
+                long now;
+                while ((now = System.currentTimeMillis()) < due) {
+                    if (haltTx || !running) break;
+                    sleep(Math.min(5, due - now));
+                }
+                if (haltTx || !running) break;
+                if (now >= nextDue) continue;   // too late for this symbol
+                double f = job.audioHz + job.tones[k] * job.toneHz;
+                port.write(String.format(Locale.US, "TA%.2f;", f));
+            }
+            long end = t0 + Math.round(job.tones.length * job.symbolSec * 1000);
+            while (!haltTx && running && System.currentTimeMillis() < end) sleep(5);
+            port.write("TA0;");   // shaped key-up
+            sleep(10);
+        } finally {
+            try {
+                port.write("RX;");
+            } finally {
+                radio.transmitting = false;
+                Log.i(TAG, "TX end" + (haltTx ? " (halted)" : ""));
+            }
+        }
+    }
+
     static UsbDevice findQmx(UsbManager usb) {
         // Exact QMX first; otherwise another QRP Labs (same vendor ID) device with a serial port.
         UsbDevice similar = null;
@@ -112,7 +202,17 @@ final class RadioController {
         while (running) {
             if (set.demo) {
                 closePort();
-                sleep(100);
+                TxJob tx = pendingTx.get();
+                if (tx != null && System.currentTimeMillis() >= tx.startWallMs) {   // pretend: no radio
+                    pendingTx.compareAndSet(tx, null);
+                    haltTx = false;
+                    radio.transmitting = true;
+                    Log.i(TAG, "DEMO TX (nothing sent): " + tx.text);
+                    long end = tx.startWallMs + Math.round(tx.tones.length * tx.symbolSec * 1000);
+                    while (running && !haltTx && System.currentTimeMillis() < end) sleep(20);
+                    radio.transmitting = false;
+                }
+                sleep(50);
                 continue;
             }
             if (port == null) {
@@ -135,6 +235,14 @@ final class RadioController {
                     port.write(String.format(Locale.US, "%s%011d;", vfoCmd, t));
                     lastTune = now;
                     sleep(30);
+                    continue;
+                }
+                TxJob tx = pendingTx.get();
+                if (tx != null && System.currentTimeMillis() >= tx.startWallMs - 300) {
+                    pendingTx.compareAndSet(tx, null);
+                    runTx(tx);
+                    lastMd = 0;
+                    lastFa = 0;
                     continue;
                 }
                 int iq = pendingIq.getAndSet(-1);
@@ -200,6 +308,13 @@ final class RadioController {
                 closePort();
                 sleep(500);
             }
+        }
+        if (port != null) {   // never leave the radio transmitting
+            try {
+                port.write("RX;");
+            } catch (IOException ignored) {
+            }
+            radio.transmitting = false;
         }
         if (port != null && set.autoIqOff && radio.iq == 1) {   // leave the radio ready for WSJT-X etc.
             try {

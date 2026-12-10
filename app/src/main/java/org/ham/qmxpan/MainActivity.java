@@ -78,6 +78,12 @@ public class MainActivity extends Activity {
     private TextView ftxStatus, ftxList;
     private android.widget.ScrollView ftxScroll;
     private int ftxShown = -1;
+    private FtxQso qso;
+    private View txBox;
+    private Button txOnBtn, txSlotBtn;
+    private TextView txHzText, txNote;
+    private final Button[] txMsgBtn = new Button[6];
+    private final java.util.List<FtxDecoder.Decode> shownDecodes = new java.util.ArrayList<>();
     private static final int CW_LINES = 4;
     private LinearLayout cwStrip;
     private TextView cwIdle;
@@ -94,6 +100,7 @@ public class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            qso.tick();
             updateTopBar();
             overlay.invalidate();
             maybeReopenAudio();
@@ -143,6 +150,7 @@ public class MainActivity extends Activity {
         engine = new SpectrumEngine(set, radio);
         ctl = new RadioController(this, set, radio);
         spotFetcher = new SpotFetcher(set);
+        qso = new FtxQso(set, radio, ctl);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(BG);
@@ -484,6 +492,9 @@ public class MainActivity extends Activity {
         ftxStatus = text("", 16, AMBER);
         ftxStatus.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(ftxStatus, wrap());
+        txBox = buildTxControls();
+        box.addView(txBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView head = text(" UTC     dB   DT   Hz  Message", 13, Color.rgb(150, 160, 175));
         head.setTypeface(Typeface.MONOSPACE);
         head.setPadding(0, dp(4), 0, dp(2));
@@ -491,17 +502,133 @@ public class MainActivity extends Activity {
         ftxScroll = new android.widget.ScrollView(this);
         ftxList = text("", 15, TEXT);
         ftxList.setTypeface(Typeface.MONOSPACE);
-        ftxList.setOnLongClickListener(v -> {
-            engine.ftx.clear();
-            return true;
-        });
+        ftxList.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
         ftxScroll.addView(ftxList);
         box.addView(ftxScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         box.setVisibility(View.GONE);
         return box;
     }
 
+    /** Labelled text box (dark), saved as you type. */
+    private View textField(String label, String value, java.util.function.Consumer<String> put) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(10), 0, 0);
+        row.addView(text(label, 16, TEXT));
+        android.widget.EditText e = new android.widget.EditText(this);
+        e.setText(value);
+        e.setTextColor(TEXT);
+        e.setTextSize(20);
+        e.setSingleLine(true);
+        e.setAllCaps(true);
+        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setBackground(rounded(BTN));
+        e.setPadding(dp(12), dp(8), dp(12), dp(8));
+        e.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                put.accept(s.toString().trim().toUpperCase(java.util.Locale.US));
+                set.save(prefs);
+            }
+        });
+        row.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private Button smallButton(String label, View.OnClickListener l) {
+        Button b = button(label, l);
+        b.setTextSize(15);
+        b.setMinHeight(dp(38));
+        b.setMinimumHeight(dp(38));
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return b;
+    }
+
+    /** TX row: on/off, STOP, TX frequency, slot; then the six messages; then a note. */
+    private View buildTxControls() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(6), 0, dp(4));
+        LinearLayout r1 = new LinearLayout(this);
+        r1.setGravity(Gravity.CENTER_VERTICAL);
+        txOnBtn = smallButton("", v -> {
+            qso.setEnabled(!qso.enabled);
+            updateTx();
+        });
+        r1.addView(txOnBtn);
+        Button stop = smallButton("STOP", v -> {
+            qso.halt();
+            updateTx();
+        });
+        stop.setBackground(rounded(Color.rgb(160, 30, 30)));
+        stop.setTypeface(Typeface.DEFAULT_BOLD);
+        r1.addView(stop);
+        r1.addView(smallButton("-", v -> { qso.txHz = Math.max(200, qso.txHz - 50); updateTx(); }));
+        txHzText = text("", 15, TEXT);
+        txHzText.setPadding(dp(4), 0, dp(12), 0);
+        r1.addView(txHzText);
+        r1.addView(smallButton("+", v -> { qso.txHz = Math.min(2900, qso.txHz + 50); updateTx(); }));
+        txSlotBtn = smallButton("", v -> {
+            qso.parity = 1 - qso.parity;
+            updateTx();
+        });
+        r1.addView(txSlotBtn);
+        android.widget.HorizontalScrollView s1 = new android.widget.HorizontalScrollView(this);
+        s1.addView(r1);
+        box.addView(s1);
+        LinearLayout r2 = new LinearLayout(this);
+        for (int i = 0; i < 6; i++) {
+            final int k = i;
+            txMsgBtn[i] = smallButton("", v -> {
+                qso.select(k);
+                updateTx();
+            });
+            txMsgBtn[i].setTypeface(Typeface.MONOSPACE);
+            r2.addView(txMsgBtn[i]);
+        }
+        android.widget.HorizontalScrollView s2 = new android.widget.HorizontalScrollView(this);
+        s2.addView(r2);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp2.topMargin = dp(4);
+        box.addView(s2, lp2);
+        txNote = text("", 15, AMBER);
+        txNote.setPadding(0, dp(4), 0, 0);
+        box.addView(txNote);
+        return box;
+    }
+
+    private void updateTx() {
+        txBox.setVisibility(set.allowTx ? View.VISIBLE : View.GONE);
+        if (!set.allowTx) return;
+        boolean on = qso.enabled;
+        txOnBtn.setText(on ? "TX: ON" : "TX: Off");
+        txOnBtn.setBackground(rounded(on ? Color.rgb(200, 40, 40) : BTN));
+        txHzText.setText("TX " + qso.txHz + " Hz");
+        boolean ft4 = FtxDecoder.isFt4Dial(radio.dialHz);
+        txSlotBtn.setText(qso.parity == 0 ? (ft4 ? "Slot 1st" : "Slot 1st (:00/:30)")
+                : (ft4 ? "Slot 2nd" : "Slot 2nd (:15/:45)"));
+        for (int i = 0; i < 6; i++) {
+            String m = qso.message(i);
+            txMsgBtn[i].setText(m.isEmpty() ? FtxQso.NAMES[i] + ": -" : m);
+            txMsgBtn[i].setEnabled(!m.isEmpty());
+            txMsgBtn[i].setBackground(rounded(i == qso.selected ? BTN_ON : BTN));
+        }
+        String n;
+        if (radio.transmitting) n = "Transmitting: " + qso.message(qso.selected);
+        else if (!radio.txError.isEmpty()) n = radio.txError;
+        else if (!qso.note.isEmpty()) n = qso.note;
+        else if (on) n = "Next: " + qso.message(qso.selected) + "   (try " + (qso.repeats + 1) + " of " + FtxQso.MAX_REPEATS + ")";
+        else n = "Tap a decoded line to answer it, or pick CQ, then TX: ON";
+        txNote.setText(n);
+        txNote.setTextColor(radio.transmitting ? RED : AMBER);
+    }
+
     private void updateFtxPanel() {
+        updateTx();
         FtxDecoder fx = engine.ftx;
         String st = fx.status;
         ftxStatus.setText(st.isEmpty() ? "FT8/FT4: listening..." : st);
@@ -512,6 +639,7 @@ public class MainActivity extends Activity {
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
         java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
         java.util.List<FtxDecoder.Decode> all = fx.snapshot();
+        shownDecodes.clear();
         int from = Math.max(0, all.size() - 200);
         long lastSlot = -1;
         for (int k = from; k < all.size(); k++) {
@@ -530,9 +658,23 @@ public class MainActivity extends Activity {
                     cal.get(java.util.Calendar.SECOND), d.snr, d.dt, d.audioHz, d.text);
             int s0 = sb.length();
             sb.append(line);
-            if (d.text.startsWith("CQ ")) {
-                sb.setSpan(new android.text.style.ForegroundColorSpan(GREEN), s0, sb.length(), 0);
-            }
+            String me = qso.myCall();
+            int color = !me.isEmpty() && (" " + d.text + " ").contains(" " + me + " ") ? RED
+                    : d.text.startsWith("CQ ") ? GREEN : TEXT;
+            final FtxDecoder.Decode dd = d;
+            sb.setSpan(new android.text.style.ClickableSpan() {
+                @Override
+                public void onClick(View w) {   // tap a line: answer that station
+                    if (!set.allowTx) return;
+                    if (qso.answer(dd)) updateTx();
+                }
+
+                @Override
+                public void updateDrawState(android.text.TextPaint tp) {
+                    tp.setColor(color);
+                    tp.setUnderlineText(false);
+                }
+            }, s0, sb.length() - 1, 0);
         }
         ftxList.setText(sb);
         if (atBottom) ftxScroll.post(() -> ftxScroll.fullScroll(View.FOCUS_DOWN));
@@ -631,6 +773,16 @@ public class MainActivity extends Activity {
         toggle(col, "Turn the QMX's IQ mode on when the app connects", set.autoIqOn, v -> set.autoIqOn = v);
         toggle(col, "Turn IQ mode off when leaving the app (ready for WSJT-X)", set.autoIqOff,
                 v -> set.autoIqOff = v);
+        TextView txHead = text("FT8 / FT4 transmit", 19, TEXT);
+        txHead.setTypeface(Typeface.DEFAULT_BOLD);
+        txHead.setPadding(0, dp(18), 0, 0);
+        col.addView(txHead);
+        col.addView(textField("My callsign", set.myCall, v -> set.myCall = v));
+        col.addView(textField("My grid square (4 characters)", set.myGrid, v -> set.myGrid = v));
+        toggle(col, "Allow transmit (shows the TX controls in the FT8 panel)", set.allowTx, v -> {
+            set.allowTx = v;
+            if (!v) qso.setEnabled(false);
+        });
         toggle(col, "FT8/FT4: keep DT near zero automatically", set.ftxAutoTime, v -> set.ftxAutoTime = v);
         Button resetTiming = button("Reset FT8/FT4 timing correction", v -> {
             set.ftxTimeCorrMs = 0;
@@ -832,7 +984,10 @@ public class MainActivity extends Activity {
 
         String st;
         int col;
-        if (radio.demo) {
+        if (radio.transmitting) {
+            st = "TRANSMITTING";
+            col = RED;
+        } else if (radio.demo) {
             st = "DEMO signals";
             col = AMBER;
         } else if (radio.catConnected && radio.audioConnected) {
