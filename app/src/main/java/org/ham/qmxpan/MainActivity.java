@@ -73,7 +73,9 @@ public class MainActivity extends Activity {
     private FreqDisplay freqView;
     private View digitPanel;
     private Button[] digitBtns;
-    private Button viewBtn, spanBtn, settingsBtn;
+    private Button viewBtn, spanBtn, settingsBtn, cwBtn;
+    private LinearLayout cwStrip;
+    private TextView cwWpm, cwText;
     private Button[] bandBtns;
     private View settingsPanel;
     private LinearLayout topBox, topRow, buttonRow;
@@ -126,6 +128,7 @@ public class MainActivity extends Activity {
         set.load(prefs);
         radio.dialHz = prefs.getLong("dial", 14_074_000);
         if (getIntent().hasExtra("demo")) set.demo = getIntent().getBooleanExtra("demo", false);
+        if (getIntent().hasExtra("dial")) radio.dialHz = getIntent().getLongExtra("dial", radio.dialHz);
 
         am = getSystemService(AudioManager.class);
         engine = new SpectrumEngine(set, radio);
@@ -298,6 +301,12 @@ public class MainActivity extends Activity {
             updateTopBar();
         });
         buttonRow.addView(spanBtn);
+        cwBtn = button("", v -> {
+            set.cwDecode = !set.cwDecode;
+            set.save(prefs);
+            updateTopBar();
+        });
+        buttonRow.addView(cwBtn);
         settingsBtn = button("Settings", v ->
                 settingsPanel.setVisibility(settingsPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         buttonRow.addView(settingsBtn);
@@ -321,6 +330,7 @@ public class MainActivity extends Activity {
         gl.setRenderer(renderer);
         area.addView(gl);
         overlay = new OverlayView(this, set, radio, renderer, ctl, spotFetcher);
+        overlay.cw = engine.cw;
         area.addView(overlay);
         settingsPanel = buildSettings();
         settingsPanel.setVisibility(View.GONE);
@@ -336,6 +346,29 @@ public class MainActivity extends Activity {
         dp.topMargin = dp(8);
         area.addView(digitPanel, dp);
         root.addView(area, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // --- Morse decoder read-out (tap to clear)
+        cwStrip = new LinearLayout(this);
+        cwStrip.setOrientation(LinearLayout.HORIZONTAL);
+        cwStrip.setGravity(Gravity.CENTER_VERTICAL);
+        cwStrip.setBackgroundColor(BAR);
+        cwStrip.setPadding(dp(16), dp(6), dp(16), dp(6));
+        cwWpm = text("CW", 18, AMBER);
+        cwWpm.setTypeface(Typeface.DEFAULT_BOLD);
+        cwWpm.setMinWidth(dp(110));
+        cwStrip.addView(cwWpm, wrap());
+        cwText = text("", 24, TEXT);
+        cwText.setTypeface(Typeface.MONOSPACE);
+        cwText.setSingleLine(true);
+        cwText.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        cwText.setGravity(Gravity.END);
+        cwStrip.addView(cwText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        cwStrip.setOnClickListener(v -> {
+            engine.cw.clear();
+            cwText.setText("");
+        });
+        root.addView(cwStrip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // --- band bar
         LinearLayout bands = new LinearLayout(this);
@@ -593,6 +626,15 @@ public class MainActivity extends Activity {
         modeText.setText(RadioState.modeName(radio.mode) + (radio.demo ? "" : "  VFO " + (radio.vfo == 1 ? "B" : "A")));
         viewBtn.setText("View: " + Settings.VIEW_NAMES[set.viewMode]);
         spanBtn.setText("Span " + Settings.SPANS[set.spanIdx] / 1000 + " kHz");
+        cwBtn.setText(set.cwDecode ? "CW decode: On" : "CW decode: Off");
+        cwBtn.setBackground(rounded(set.cwDecode ? BTN_ON : BTN));
+        cwStrip.setVisibility(set.cwDecode ? View.VISIBLE : View.GONE);
+        if (set.cwDecode) {
+            CwDecoder d = engine.cw;
+            cwWpm.setText(!d.locked ? "CW  -" : d.wpm > 0 ? "CW " + d.wpm + " WPM" : "CW  ...");
+            String t = d.text;
+            if (!t.contentEquals(cwText.getText())) cwText.setText(t);
+        }
 
         String st;
         int col;

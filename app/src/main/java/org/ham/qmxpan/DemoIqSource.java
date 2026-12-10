@@ -141,14 +141,15 @@ final class DemoIqSource implements SpectrumEngine.Source {
         double t = (double) sample / FS;
         for (Emitter e : emitters) {
             double f = e.freq(t);
-            double amp = e.amp(t);
-            if (amp <= 0 || Double.isNaN(f)) continue;
+            if (Double.isNaN(f)) continue;
             double fb = base + f - iqCentre;
             if (Math.abs(fb) > 25000) continue;
             double w = 2 * Math.PI * fb / FS;
             double cw = Math.cos(w), sw = Math.sin(w);
             double c = e.c, s = e.s;
+            double amp = 0;
             for (int k = 0; k < frames; k++) {
+                if (k % 48 == 0) amp = e.amp(t + (double) k / FS);   // keying in 1 ms steps
                 buf[2 * k] += (float) (amp * c);
                 buf[2 * k + 1] += (float) (amp * s);
                 double nc = c * cw - s * sw;

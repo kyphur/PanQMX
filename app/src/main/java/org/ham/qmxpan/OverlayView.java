@@ -49,6 +49,9 @@ final class OverlayView extends View {
     private final Paint planText = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint planMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint markBox = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cwMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Set by the activity; marks the signal the Morse decoder is listening to. */
+    CwDecoder cw;
 
     private float downX, lastX;
     private boolean dragging;
@@ -126,6 +129,8 @@ final class OverlayView extends View {
         tagRing.setStyle(Paint.Style.STROKE);
         tagRing.setStrokeWidth(2.5f * dens);
         tagRing.setColor(Color.WHITE);
+        cwMark.setColor(Color.rgb(255, 193, 7));
+        cwMark.setStrokeWidth(2 * dens);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -213,6 +218,7 @@ final class OverlayView extends View {
             }
         }
 
+        drawCwMark(c, lay, lo, hi, iqCentre, g);
         drawSpots(c, lay, lo, hi, dialHz);
 
         String message = statusMessage();
@@ -223,6 +229,37 @@ final class OverlayView extends View {
                     cy + 22 * dens, 12 * dens, 12 * dens, msgBg);
             c.drawText(message, cx, cy, msg);
         }
+    }
+
+    /** Amber diamond (and a short line) on the signal the decoder is locked to. */
+    private void drawCwMark(Canvas c, ViewGeom.Layout lay, double lo, double hi, long iqCentre,
+                            ViewGeom.Geo3D g) {
+        CwDecoder d = cw;
+        if (d == null || !set.cwDecode || !d.locked) return;
+        double rel = d.targetRel;
+        if (Double.isNaN(rel)) return;
+        double f = iqCentre + rel;
+        if (f < lo || f > hi) return;
+        float x, y;
+        if (lay.strip != null) {
+            x = xOf(lay.strip, f, lo, hi);
+            y = lay.strip.bottom - 7 * dens;
+            if (lay.spec != null) c.drawLine(x, lay.spec.top, x, lay.spec.top + 24 * dens, cwMark);
+        } else if (lay.plot3d != null && g != null) {
+            float[] q = g.project(lay.plot3d, fx(f, lo, hi), 0, 0);
+            x = q[0];
+            y = q[1] - 10 * dens;
+        } else {
+            return;
+        }
+        float s = 7 * dens;
+        Path p = new Path();
+        p.moveTo(x, y - s);
+        p.lineTo(x + s, y);
+        p.lineTo(x, y + s);
+        p.lineTo(x - s, y);
+        p.close();
+        c.drawPath(p, cwMark);
     }
 
     // ------------------------------------------------------------------ band plan
