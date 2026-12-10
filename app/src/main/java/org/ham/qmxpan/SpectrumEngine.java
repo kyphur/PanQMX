@@ -35,6 +35,8 @@ final class SpectrumEngine {
     private final RadioState radio;
     /** Morse decoders fed from the same cleaned-up I/Q stream (when switched on). */
     final CwSkimmer cw = new CwSkimmer();
+    /** FT8/FT4 decoder, fed from the same stream (when switched on). */
+    final FtxDecoder ftx = new FtxDecoder();
     private volatile Source source;
     private volatile boolean running;
     private Thread thread;
@@ -120,12 +122,14 @@ final class SpectrumEngine {
         Source current = null;
         float[] peak = new float[N];
         long peakCentre = Long.MIN_VALUE;
+        boolean ftWasOn = false;
 
         while (running) {
             Source want = source;
             if (current != want) {
                 if (current != null) current.close();
                 current = want;
+                ftx.reset();
                 avgInit = false;
                 floorInit = false;
                 accCount = 0;
@@ -144,7 +148,8 @@ final class SpectrumEngine {
                 current = null;
                 continue;
             }
-            radio.lastDataMs = System.currentTimeMillis();
+            long readMs = System.currentTimeMillis();
+            radio.lastDataMs = readMs;
 
             // --- DC removal, statistics, I/Q balance correction
             boolean swap = set.swapIq;
@@ -153,6 +158,12 @@ final class SpectrumEngine {
             radio.looksMono = mono;
             boolean bal = set.iqBalance && !mono;
             boolean cwOn = set.cwDecode;
+            boolean ftOn = set.ftxDecode;
+            if (ftOn != ftWasOn) {
+                ftx.reset();
+                ftWasOn = ftOn;
+            }
+            if (ftOn) ftx.setMix(set.dialRel(radio.mode));
             double p = eIQ / eII;
             double varQ = eQQ - eIQ * eIQ / eII;
             double g = varQ > 1e-24 ? Math.sqrt(eII / varQ) : 1;
@@ -173,6 +184,7 @@ final class SpectrumEngine {
                 sIQ += i * q;
                 if (bal) q = (q - p * i) * g;
                 if (cwOn) cw.sample(i, q);
+                if (ftOn) ftx.feed(i, q);
                 ringI[w] = (float) i;
                 ringQ[w] = (float) q;
                 w = (w + 1) % N;
@@ -183,6 +195,8 @@ final class SpectrumEngine {
             eIQ += (sIQ / HOP - eIQ) * a;
             if (eII < 1e-12) eII = 1e-12;
             if (eQQ < 1e-12) eQQ = 1e-12;
+
+            if (ftOn) ftx.endBlock(readMs, radio.dialHz);
 
             // --- spectrum
             for (int k = 0; k < N; k++) {

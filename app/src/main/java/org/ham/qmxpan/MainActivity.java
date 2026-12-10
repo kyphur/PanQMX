@@ -73,7 +73,11 @@ public class MainActivity extends Activity {
     private FreqDisplay freqView;
     private View digitPanel;
     private Button[] digitBtns;
-    private Button viewBtn, spanBtn, settingsBtn, cwBtn;
+    private Button viewBtn, spanBtn, settingsBtn, cwBtn, ftxBtn;
+    private View ftxPanel;
+    private TextView ftxStatus, ftxList;
+    private android.widget.ScrollView ftxScroll;
+    private int ftxShown = -1;
     private static final int CW_LINES = 4;
     private LinearLayout cwStrip;
     private TextView cwIdle;
@@ -316,6 +320,12 @@ public class MainActivity extends Activity {
             updateTopBar();
         });
         buttonRow.addView(cwBtn);
+        ftxBtn = button("", v -> {
+            set.ftxDecode = !set.ftxDecode;
+            set.save(prefs);
+            updateTopBar();
+        });
+        buttonRow.addView(ftxBtn);
         settingsBtn = button("Settings", v ->
                 settingsPanel.setVisibility(settingsPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         buttonRow.addView(settingsBtn);
@@ -341,6 +351,8 @@ public class MainActivity extends Activity {
         overlay = new OverlayView(this, set, radio, renderer, ctl, spotFetcher);
         overlay.cw = engine.cw;
         area.addView(overlay);
+        ftxPanel = buildFtxPanel();
+        area.addView(ftxPanel, ftxPanelParams());
         settingsPanel = buildSettings();
         settingsPanel.setVisibility(View.GONE);
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(dp(400), ViewGroup.LayoutParams.MATCH_PARENT);
@@ -445,6 +457,85 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         arrangeTopBar();
+        ftxPanel.setLayoutParams(ftxPanelParams());
+    }
+
+    /** Landscape: a column on the right. Portrait: a band across the bottom of the display. */
+    private FrameLayout.LayoutParams ftxPanelParams() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        FrameLayout.LayoutParams p;
+        if (m.widthPixels > m.heightPixels) {
+            p = new FrameLayout.LayoutParams(Math.min(dp(560), (int) (m.widthPixels * 0.45f)),
+                    ViewGroup.LayoutParams.MATCH_PARENT);
+            p.gravity = Gravity.END;
+        } else {
+            p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (m.heightPixels * 0.3f));
+            p.gravity = Gravity.BOTTOM;
+        }
+        return p;
+    }
+
+    /** Decoded FT8/FT4 messages: newest at the bottom; press and hold to clear. */
+    private View buildFtxPanel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.argb(245, 15, 19, 25));
+        box.setPadding(dp(12), dp(8), dp(8), dp(8));
+        ftxStatus = text("", 16, AMBER);
+        ftxStatus.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(ftxStatus, wrap());
+        TextView head = text(" UTC     dB   DT   Hz  Message", 13, Color.rgb(150, 160, 175));
+        head.setTypeface(Typeface.MONOSPACE);
+        head.setPadding(0, dp(4), 0, dp(2));
+        box.addView(head, wrap());
+        ftxScroll = new android.widget.ScrollView(this);
+        ftxList = text("", 15, TEXT);
+        ftxList.setTypeface(Typeface.MONOSPACE);
+        ftxList.setOnLongClickListener(v -> {
+            engine.ftx.clear();
+            return true;
+        });
+        ftxScroll.addView(ftxList);
+        box.addView(ftxScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        box.setVisibility(View.GONE);
+        return box;
+    }
+
+    private void updateFtxPanel() {
+        FtxDecoder fx = engine.ftx;
+        String st = fx.status;
+        ftxStatus.setText(st.isEmpty() ? "FT8/FT4: listening..." : st);
+        int ver = fx.version;
+        if (ver == ftxShown) return;
+        ftxShown = ver;
+        boolean atBottom = ftxScroll.getScrollY() + ftxScroll.getHeight() >= ftxList.getHeight() - dp(40);
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        java.util.List<FtxDecoder.Decode> all = fx.snapshot();
+        int from = Math.max(0, all.size() - 200);
+        long lastSlot = -1;
+        for (int k = from; k < all.size(); k++) {
+            FtxDecoder.Decode d = all.get(k);
+            if (d.slotMs != lastSlot) {
+                if (lastSlot >= 0) {
+                    int s0 = sb.length();
+                    sb.append("\n");
+                    sb.setSpan(new android.text.style.RelativeSizeSpan(0.5f), s0, sb.length(), 0);
+                }
+                lastSlot = d.slotMs;
+            }
+            cal.setTimeInMillis(d.slotMs);
+            String line = String.format(java.util.Locale.US, "%02d%02d%02d %3d %4.1f %4d  %s\n",
+                    cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE),
+                    cal.get(java.util.Calendar.SECOND), d.snr, d.dt, d.audioHz, d.text);
+            int s0 = sb.length();
+            sb.append(line);
+            if (d.text.startsWith("CQ ")) {
+                sb.setSpan(new android.text.style.ForegroundColorSpan(GREEN), s0, sb.length(), 0);
+            }
+        }
+        ftxList.setText(sb);
+        if (atBottom) ftxScroll.post(() -> ftxScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     /** Panel for the digit picked in the frequency readout: label, up/down, close, then 0-9. */
@@ -722,6 +813,11 @@ public class MainActivity extends Activity {
         spanBtn.setText("Span " + Settings.SPANS[set.spanIdx] / 1000 + " kHz");
         cwBtn.setText(set.cwDecode ? "CW decode: On" : "CW decode: Off");
         cwBtn.setBackground(rounded(set.cwDecode ? BTN_ON : BTN));
+        String ftName = FtxDecoder.isFt4Dial(radio.dialHz) ? "FT4" : "FT8";
+        ftxBtn.setText(set.ftxDecode ? ftName + ": On" : "FT8/FT4: Off");
+        ftxBtn.setBackground(rounded(set.ftxDecode ? BTN_ON : BTN));
+        ftxPanel.setVisibility(set.ftxDecode ? View.VISIBLE : View.GONE);
+        if (set.ftxDecode) updateFtxPanel();
         cwStrip.setVisibility(set.cwDecode ? View.VISIBLE : View.GONE);
         if (set.cwDecode) updateCwLines();
 

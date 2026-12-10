@@ -36,9 +36,19 @@ final class DemoIqSource implements SpectrumEngine.Source {
         emitters.add(morse(69650, 0.03, 28, "W1AW DE VE3XYZ TU 5NN ON K    "));
         emitters.add(morse(65200, 0.006, 15, "TEST DE QMX QMX K      "));
         emitters.add(morse(71350, 0.02, 25, "TU 5NN    "));
-        int[] ft8 = {600, 900, 1250, 1500, 1800, 2200, 2450};
+        // real FT8 / FT4 signals (encoded by the decoder library), timed to the clock
+        String[] ft8 = {"CQ K1ABC FN42", "W1AW K1ABC -12", "CQ DX JA1XYZ PM95", "K9ZZZ W1AW R-07",
+                "VE3XYZ N0XYZ RR73", "CQ POTA KD9ABC EN61", "G4ABC W2RQ 73"};
+        int[] ft8Hz = {600, 900, 1250, 1500, 1800, 2200, 2450};
         for (int k = 0; k < ft8.length; k++) {
-            emitters.add(ft8(74000 + ft8[k], 0.003 + 0.02 * rnd.nextDouble(), k));
+            // SNR from about -18 dB to +2 dB (noise here: 2.3e-7 in 2500 Hz)
+            double snrDb = -18 + 20.0 * k / (ft8.length - 1);
+            emitters.add(ftx(74000 + ft8Hz[k], Math.sqrt(2.34e-7 * Math.pow(10, snrDb / 10)), ft8[k], false, k % 2));
+        }
+        String[] ft4 = {"CQ TEST W9XYZ EN52", "W9XYZ K2ABC FN31", "CQ N5DEF EM10"};
+        int[] ft4Hz = {700, 1300, 2000};
+        for (int k = 0; k < ft4.length; k++) {
+            emitters.add(ftx(80000 + ft4Hz[k], Math.sqrt(2.34e-7 * Math.pow(10, (-12 + 6 * k) / 10.0)), ft4[k], true, k % 2));
         }
         for (int k = 0; k < 10; k++) emitters.add(voice(50000, true, 0.012, k));
         for (int k = 0; k < 10; k++) emitters.add(voice(61000, false, 0.004, 100 + k));
@@ -85,18 +95,28 @@ final class DemoIqSource implements SpectrumEngine.Source {
         };
     }
 
-    private static Emitter ft8(double f, double a, int station) {
+    /** Wall-clock seconds (UTC) at demo sample 0, so FT8/FT4 signals sit in real time slots. */
+    private final double wall0 = System.currentTimeMillis() / 1000.0;
+
+    /** An FT8 or FT4 station sending {@code text} every other slot (parity 0 = even slots). */
+    private Emitter ftx(double f, double a, String text, boolean ft4, int parity) {
+        byte[] tones = FtxDecoder.encode(text, ft4);
+        double slot = ft4 ? 7.5 : 15.0, sym = ft4 ? 0.048 : 0.16;
         return new Emitter() {
             double freq(double t) {
-                int sym = (int) (t / 0.16);
-                long h = (sym * 2654435761L + station * 40503L) & 0xffff;
-                return f + (h % 8) * 6.25;
+                double tw = wall0 + t;
+                double in = tw % slot - 0.5;
+                int idx = (int) Math.floor(in / sym);
+                if (tones == null || idx < 0 || idx >= tones.length) return f;
+                return f + tones[idx] / sym;
             }
             double amp(double t) {
-                double inSlot = t % 15.0;
-                int slot = (int) (t / 15.0);
-                boolean mine = (slot % 2) == (station % 2);
-                return mine && inSlot > 0.5 && inSlot < 13.1 ? a : 0;
+                if (tones == null) return 0;
+                double tw = wall0 + t;
+                long n = (long) Math.floor(tw / slot);
+                if (n % 2 != parity) return 0;
+                double in = tw % slot - 0.5;
+                return in >= 0 && in < tones.length * sym ? a : 0;
             }
         };
     }
@@ -146,12 +166,21 @@ final class DemoIqSource implements SpectrumEngine.Source {
             if (Double.isNaN(f)) continue;
             double fb = base + f - iqCentre;
             if (Math.abs(fb) > 25000) continue;
-            double w = 2 * Math.PI * fb / FS;
-            double cw = Math.cos(w), sw = Math.sin(w);
+            double cw = 1, sw = 0, lastF = Double.NaN;
             double c = e.c, s = e.s;
             double amp = 0;
             for (int k = 0; k < frames; k++) {
-                if (k % 48 == 0) amp = e.amp(t + (double) k / FS);   // keying in 1 ms steps
+                if (k % 48 == 0) {   // keying and tone changes in 1 ms steps
+                    double tk = t + (double) k / FS;
+                    amp = e.amp(tk);
+                    double fk = e.freq(tk);
+                    if (fk != lastF) {
+                        lastF = fk;
+                        double w = 2 * Math.PI * (base + fk - iqCentre) / FS;
+                        cw = Math.cos(w);
+                        sw = Math.sin(w);
+                    }
+                }
                 buf[2 * k] += (float) (amp * c);
                 buf[2 * k + 1] += (float) (amp * s);
                 double nc = c * cw - s * sw;

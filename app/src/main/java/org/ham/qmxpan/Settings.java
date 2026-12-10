@@ -34,6 +34,7 @@ final class Settings {
     volatile boolean showPota = true;
     volatile boolean showWwff = true;
     volatile boolean cwDecode = false;
+    volatile boolean ftxDecode = false;
     /** Turn the QMX's IQ mode on when the app connects, and off when it closes (for WSJT-X). */
     volatile boolean autoIqOn = true, autoIqOff = true;
 
@@ -43,6 +44,7 @@ final class Settings {
         showPota = p.getBoolean("showPota", showPota);
         showWwff = p.getBoolean("showWwff", showWwff);
         cwDecode = p.getBoolean("cwDecode", cwDecode);
+        ftxDecode = p.getBoolean("ftxDecode", ftxDecode);
         autoIqOn = p.getBoolean("autoIqOn", autoIqOn);
         autoIqOff = p.getBoolean("autoIqOff", autoIqOff);
         showPlan = p.getBoolean("showPlan", showPlan);
@@ -84,6 +86,7 @@ final class Settings {
                 .putBoolean("showPota", showPota)
                 .putBoolean("showWwff", showWwff)
                 .putBoolean("cwDecode", cwDecode)
+                .putBoolean("ftxDecode", ftxDecode)
                 .putBoolean("autoIqOn", autoIqOn)
                 .putBoolean("autoIqOff", autoIqOff)
                 .putBoolean("showDigiMarks", showDigiMarks)
