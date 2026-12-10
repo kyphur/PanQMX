@@ -33,6 +33,10 @@ final class OverlayView extends View {
     private final Paint stripBg = new Paint();
     private final Paint msg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint msgBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint planFill = new Paint();
+    private final Paint planText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint planMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint markBox = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private float downX, lastX;
     private boolean dragging;
@@ -65,6 +69,16 @@ final class OverlayView extends View {
         msg.setTextSize(22 * dens);
         msg.setTextAlign(Paint.Align.CENTER);
         msgBg.setColor(Color.argb(210, 21, 26, 33));
+        planText.setTextSize(13 * dens);
+        planText.setTextAlign(Paint.Align.CENTER);
+        planText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        planMark.setTextSize(13 * dens);
+        planMark.setTextAlign(Paint.Align.CENTER);
+        planMark.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        planMark.setShadowLayer(3 * dens, 0, 0, Color.BLACK);
+        markBox.setColor(Color.WHITE);
+        markBox.setStyle(Paint.Style.STROKE);
+        markBox.setStrokeWidth(1.5f * dens);
     }
 
     // ------------------------------------------------------------------ drawing
@@ -72,7 +86,7 @@ final class OverlayView extends View {
     @Override
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
-        ViewGeom.Layout lay = ViewGeom.layout(w, h, set.viewMode, dens);
+        ViewGeom.Layout lay = ViewGeom.layout(w, h, set, dens);
         float[] win = ViewGeom.window(set);
         long dialHz = radio.dialHz;
         long iqCentre = dialHz - set.ifOffsetHz;
@@ -114,6 +128,18 @@ final class OverlayView extends View {
             tri.close();
             c.drawPath(tri, dial);
         }
+        if (lay.plan != null) {
+            RectF r = lay.plan;
+            float x0 = r.left, x1 = r.right;
+            if (lay.planFollows3d) {
+                float m = r.width() * (1 - ViewGeom.FRONT_SPAN) / 2;
+                x0 += m;
+                x1 -= m;
+            }
+            drawPlan(c, r, x0, x1, lo, hi);
+            float dx = px(dialHz, x0, x1, lo, hi);
+            c.drawLine(dx, r.top, dx, r.bottom, dial);
+        }
         ViewGeom.Geo3D g = renderer.geo;
         if (lay.plot3d != null && g != null) {
             RectF r = lay.plot3d;
@@ -150,6 +176,86 @@ final class OverlayView extends View {
         }
     }
 
+    // ------------------------------------------------------------------ band plan
+
+    private void drawPlan(Canvas c, RectF r, float x0, float x1, double lo, double hi) {
+        c.drawRect(r, stripBg);
+        planFill.setColor(0xFF3A1418); // out of band
+        c.drawRect(x0, r.top, x1, r.bottom, planFill);
+        int lic = Math.max(0, Math.min(3, set.licence));
+
+        // Everything Extra may use, dimmed; then this licence's privileges, bright.
+        for (BandPlan.Seg s : BandPlan.SEGS) {
+            if (!s.allows(0) || s.hi < lo || s.lo > hi) continue;
+            planFill.setColor((BandPlan.colour(s.type) & 0x00FFFFFF) | 0x50000000);
+            c.drawRect(px(s.lo, x0, x1, lo, hi), r.top, px(s.hi, x0, x1, lo, hi), r.bottom, planFill);
+        }
+        for (BandPlan.Seg s : BandPlan.SEGS) {
+            if (!s.allows(lic) || s.hi < lo || s.lo > hi) continue;
+            planFill.setColor(BandPlan.colour(s.type));
+            float a = px(s.lo, x0, x1, lo, hi), b = px(s.hi, x0, x1, lo, hi);
+            c.drawRect(a, r.top, b, r.bottom, planFill);
+            planText.setColor(0xFF0B0E12);
+            planLabel(c, r, a, b, x0, x1, BandPlan.typeName(s.type));
+        }
+        // Dimmed pieces with no privilege for this licence
+        for (BandPlan.Seg s : BandPlan.SEGS) {
+            if (!s.allows(0) || s.hi < lo || s.lo > hi || s.allows(lic)) continue;
+            boolean covered = false;
+            for (BandPlan.Seg t : BandPlan.SEGS) {
+                if (t.allows(lic) && t.lo < s.hi && t.hi > s.lo) covered = true;
+            }
+            if (covered) continue;
+            planText.setColor(0xFFDDE3EA);
+            planLabel(c, r, px(s.lo, x0, x1, lo, hi), px(s.hi, x0, x1, lo, hi), x0, x1,
+                    BandPlan.typeName(s.type) + " - not " + BandPlan.CLASS_NAMES[lic]);
+        }
+        // Gaps between bands
+        double cursor = lo;
+        for (BandPlan.Seg s : BandPlan.SEGS) {
+            if (!s.allows(0) || s.hi < lo || s.lo > hi) continue;
+            if (s.lo > cursor) outOfBandLabel(c, r, cursor, s.lo, x0, x1, lo, hi);
+            cursor = Math.max(cursor, s.hi);
+        }
+        if (cursor < hi) outOfBandLabel(c, r, cursor, hi, x0, x1, lo, hi);
+
+        if (set.showDigiMarks) {
+            digiMarks(c, r, BandPlan.FT8, "FT8", x0, x1, lo, hi);
+            digiMarks(c, r, BandPlan.FT4, "FT4", x0, x1, lo, hi);
+        }
+    }
+
+    private void outOfBandLabel(Canvas c, RectF r, double a, double b, float x0, float x1, double lo, double hi) {
+        planText.setColor(0xFFFF8A80);
+        planLabel(c, r, px(a, x0, x1, lo, hi), px(b, x0, x1, lo, hi), x0, x1, "OUT OF BAND");
+    }
+
+    private void digiMarks(Canvas c, RectF r, long[] freqs, String name, float x0, float x1, double lo, double hi) {
+        for (long f : freqs) {
+            if (f + 3000 < lo || f > hi) continue;
+            float a = px(f, x0, x1, lo, hi), b = px(f + 3000, x0, x1, lo, hi);
+            c.drawRect(a, r.top + dens, b, r.bottom - dens, markBox);
+            float cx = (a + b) / 2;
+            if (cx > x0 && cx < x1) {
+                planMark.setColor(Color.WHITE);
+                c.drawText(name, cx, r.centerY() + 5 * dens, planMark);
+            }
+        }
+    }
+
+    /** Draws text at the left end of the visible part of [a, b] if it fits. */
+    private void planLabel(Canvas c, RectF r, float a, float b, float x0, float x1, String s) {
+        float l = Math.max(a, x0), rr = Math.min(b, x1);
+        float tw = planText.measureText(s);
+        if (rr - l < tw + 16 * dens) return;
+        c.drawText(s, l + 8 * dens + tw / 2, r.centerY() + 5 * dens, planText);
+    }
+
+    private static float px(double f, float x0, float x1, double lo, double hi) {
+        float x = (float) (x0 + (f - lo) / (hi - lo) * (x1 - x0));
+        return Math.max(x0, Math.min(x1, x));
+    }
+
     private String statusMessage() {
         if (radio.demo) return null;
         boolean data = System.currentTimeMillis() - radio.lastDataMs < 1500;
@@ -168,7 +274,7 @@ final class OverlayView extends View {
     }
 
     private static double tickStep(double span) {
-        double[] steps = {500, 1000, 2000, 2500, 5000, 10000};
+        double[] steps = {500, 1000, 2000, 5000, 10000};
         for (double s : steps) if (span / s <= 10) return s;
         return 10000;
     }
@@ -182,19 +288,21 @@ final class OverlayView extends View {
 
     /** Frequency under an x position, or NaN if not over a plot. */
     private double freqAt(float x, float y) {
-        ViewGeom.Layout lay = ViewGeom.layout(getWidth(), getHeight(), set.viewMode, dens);
+        ViewGeom.Layout lay = ViewGeom.layout(getWidth(), getHeight(), set, dens);
         float[] win = ViewGeom.window(set);
         double lo = radio.dialHz - set.ifOffsetHz + win[0];
         double hi = radio.dialHz - set.ifOffsetHz + win[1];
-        RectF[] flat = {lay.spec, lay.strip, lay.wf};
+        RectF[] flat = {lay.spec, lay.strip, lay.wf, lay.planFollows3d ? null : lay.plan};
         for (RectF r : flat) {
             if (r != null && r.contains(x, y)) return lo + (x - r.left) / r.width() * (hi - lo);
         }
-        if (lay.plot3d != null && lay.plot3d.contains(x, y)) {
-            // The front edge spans 97% of the width (set by the renderer).
-            RectF r = lay.plot3d;
+        boolean on3d = lay.plot3d != null && lay.plot3d.contains(x, y);
+        boolean onPlan3d = lay.planFollows3d && lay.plan != null && lay.plan.contains(x, y);
+        if (on3d || onPlan3d) {
+            // The front edge spans FRONT_SPAN of the width (set by the renderer).
+            RectF r = on3d ? lay.plot3d : lay.plan;
             double ndc = (x - r.left) / r.width() * 2 - 1;
-            double frac = (ndc / 0.97 + 1) / 2;
+            double frac = (ndc / ViewGeom.FRONT_SPAN + 1) / 2;
             if (frac < 0 || frac > 1) return Double.NaN;
             return lo + frac * (hi - lo);
         }
@@ -203,7 +311,7 @@ final class OverlayView extends View {
 
     private double hzPerPixel() {
         float[] win = ViewGeom.window(set);
-        return (win[1] - win[0]) / Math.max(1.0, getWidth() * (set.viewMode == 0 ? 0.97 : 1.0));
+        return (win[1] - win[0]) / Math.max(1.0, getWidth() * (set.viewMode == 0 ? ViewGeom.FRONT_SPAN : 1.0));
     }
 
     @Override

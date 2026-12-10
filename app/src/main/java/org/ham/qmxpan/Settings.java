@@ -22,8 +22,15 @@ final class Settings {
     volatile boolean iqBalance = true;
     volatile boolean swapIq = false;
     volatile boolean demo = false;
+    volatile boolean showPlan = true;
+    volatile boolean showDigiMarks = true;
+    /** Index into BandPlan.CLASS_NAMES (0 = Extra). */
+    volatile int licence = 0;
 
     void load(SharedPreferences p) {
+        showPlan = p.getBoolean("showPlan", showPlan);
+        showDigiMarks = p.getBoolean("showDigiMarks", showDigiMarks);
+        licence = p.getInt("licence", licence);
         viewMode = p.getInt("viewMode", viewMode);
         spanIdx = p.getInt("spanIdx", spanIdx);
         contrastDb = p.getInt("contrastDb", contrastDb);
@@ -52,6 +59,9 @@ final class Settings {
                 .putBoolean("iqBalance", iqBalance)
                 .putBoolean("swapIq", swapIq)
                 .putBoolean("demo", demo)
+                .putBoolean("showPlan", showPlan)
+                .putBoolean("showDigiMarks", showDigiMarks)
+                .putInt("licence", licence)
                 .apply();
     }
 }

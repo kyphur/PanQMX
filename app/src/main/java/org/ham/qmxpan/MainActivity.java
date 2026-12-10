@@ -365,6 +365,10 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         col.addView(title);
 
+        slider(col, "Licence class (US band plan)", 0, 3, () -> set.licence, v -> set.licence = v,
+                v -> BandPlan.CLASS_NAMES[v]);
+        toggle(col, "Show band plan bar", set.showPlan, v -> set.showPlan = v);
+        toggle(col, "Show FT8 / FT4 markers", set.showDigiMarks, v -> set.showDigiMarks = v);
         slider(col, "Contrast (dB range shown)", 20, 90, () -> set.contrastDb, v -> set.contrastDb = v,
                 v -> v + " dB");
         slider(col, "Noise floor (darker / brighter)", -20, 20, () -> -set.floorOffsetDb,

@@ -4,29 +4,41 @@ import android.graphics.RectF;
 
 /** Screen layout and frequency window, shared by the renderer and the overlay. */
 final class ViewGeom {
+    /** Fraction of the width the 3D front edge spans (set by the renderer's camera). */
+    static final float FRONT_SPAN = 0.97f;
+
     static final class Layout {
-        RectF spec, strip, wf, plot3d;
+        RectF spec, strip, plan, wf, plot3d;
+        /** True when the band-plan bar lines up with the 3D front edge rather than full width. */
+        boolean planFollows3d;
     }
 
-    static Layout layout(int w, int h, int mode, float density) {
+    static Layout layout(int w, int h, Settings s, float density) {
         Layout l = new Layout();
         float strip = 30 * density;
-        switch (mode) {
+        float plan = s.showPlan ? 26 * density : 0;
+        switch (s.viewMode) {
             case 0:
-                l.plot3d = new RectF(0, 0, w, h);
+                l.plot3d = new RectF(0, 0, w, h - plan);
+                if (plan > 0) {
+                    l.plan = new RectF(0, h - plan, w, h);
+                    l.planFollows3d = true;
+                }
                 break;
             case 1: {
                 float sh = h * 0.35f;
                 l.spec = new RectF(0, 0, w, sh);
                 l.strip = new RectF(0, sh, w, sh + strip);
-                l.wf = new RectF(0, sh + strip, w, h);
+                if (plan > 0) l.plan = new RectF(0, sh + strip, w, sh + strip + plan);
+                l.wf = new RectF(0, sh + strip + plan, w, h);
                 break;
             }
             default: {
                 float th = h * 0.55f;
                 l.plot3d = new RectF(0, 0, w, th);
                 l.strip = new RectF(0, th, w, th + strip);
-                l.wf = new RectF(0, th + strip, w, h);
+                if (plan > 0) l.plan = new RectF(0, th + strip, w, th + strip + plan);
+                l.wf = new RectF(0, th + strip + plan, w, h);
                 break;
             }
         }

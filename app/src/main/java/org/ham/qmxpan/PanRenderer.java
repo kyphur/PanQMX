@@ -269,7 +269,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
         bindTex(2, texPal);
         bindTex(3, texLive);
 
-        ViewGeom.Layout lay = ViewGeom.layout(w, h, set.viewMode, density);
+        ViewGeom.Layout lay = ViewGeom.layout(w, h, set, density);
         float[] win = ViewGeom.window(set);
         if (lay.spec != null) drawSpectrum(lay.spec, win);
         if (lay.wf != null) drawWaterfall(lay.wf, win);
@@ -329,7 +329,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
         // Scale x so the front edge spans the full width, then slide the
         // picture down so the front edge sits just above the bottom.
         float ndcX = projectNdc(pv, 1, 0, 0)[0];
-        float xs = 0.97f / ndcX;
+        float xs = ViewGeom.FRONT_SPAN / ndcX;
         Matrix.setIdentityM(tmp, 0);
         Matrix.scaleM(tmp, 0, xs, 1, 1);
         float[] pvs = new float[16];
