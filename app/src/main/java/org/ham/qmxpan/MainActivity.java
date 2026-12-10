@@ -631,6 +631,15 @@ public class MainActivity extends Activity {
         toggle(col, "Turn the QMX's IQ mode on when the app connects", set.autoIqOn, v -> set.autoIqOn = v);
         toggle(col, "Turn IQ mode off when leaving the app (ready for WSJT-X)", set.autoIqOff,
                 v -> set.autoIqOff = v);
+        toggle(col, "FT8/FT4: keep DT near zero automatically", set.ftxAutoTime, v -> set.ftxAutoTime = v);
+        Button resetTiming = button("Reset FT8/FT4 timing correction", v -> {
+            set.ftxTimeCorrMs = 0;
+            set.save(prefs);
+        });
+        LinearLayout.LayoutParams rtp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        rtp.topMargin = dp(10);
+        col.addView(resetTiming, rtp);
         toggle(col, "Hide the QMX's fixed spurs", set.hideSpurs, v -> set.hideSpurs = v);
         toggle(col, "Automatic I/Q balance", set.iqBalance, v -> set.iqBalance = v);
         toggle(col, "Swap I and Q (if signals move the wrong way)", set.swapIq, v -> set.swapIq = v);

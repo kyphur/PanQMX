@@ -35,6 +35,10 @@ final class Settings {
     volatile boolean showWwff = true;
     volatile boolean cwDecode = false;
     volatile boolean ftxDecode = false;
+    /** Keep FT8/FT4 DT near zero by adjusting the timing after each slot. */
+    volatile boolean ftxAutoTime = true;
+    /** Timing correction in ms (audio is this much older than its time stamp). */
+    volatile int ftxTimeCorrMs = 0;
     /** Turn the QMX's IQ mode on when the app connects, and off when it closes (for WSJT-X). */
     volatile boolean autoIqOn = true, autoIqOff = true;
 
@@ -45,6 +49,8 @@ final class Settings {
         showWwff = p.getBoolean("showWwff", showWwff);
         cwDecode = p.getBoolean("cwDecode", cwDecode);
         ftxDecode = p.getBoolean("ftxDecode", ftxDecode);
+        ftxAutoTime = p.getBoolean("ftxAutoTime", ftxAutoTime);
+        ftxTimeCorrMs = p.getInt("ftxTimeCorrMs", ftxTimeCorrMs);
         autoIqOn = p.getBoolean("autoIqOn", autoIqOn);
         autoIqOff = p.getBoolean("autoIqOff", autoIqOff);
         showPlan = p.getBoolean("showPlan", showPlan);
@@ -87,6 +93,8 @@ final class Settings {
                 .putBoolean("showWwff", showWwff)
                 .putBoolean("cwDecode", cwDecode)
                 .putBoolean("ftxDecode", ftxDecode)
+                .putBoolean("ftxAutoTime", ftxAutoTime)
+                .putInt("ftxTimeCorrMs", ftxTimeCorrMs)
                 .putBoolean("autoIqOn", autoIqOn)
                 .putBoolean("autoIqOff", autoIqOff)
                 .putBoolean("showDigiMarks", showDigiMarks)

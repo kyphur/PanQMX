@@ -196,8 +196,12 @@ final class FtxDecoder {
         }
     }
 
+    /** Settings: the timing correction lives there so it is remembered. */
+    Settings set;
+
     /** After each block: keeps the clock and starts a decode when a slot is complete. */
     void endBlock(long nowMs, long dialHz) {
+        if (set != null) nowMs -= set.ftxTimeCorrMs;   // audio is older than its time stamp
         if (!LIB_OK) {
             status = "FT8 decoder not available";
             return;
@@ -256,6 +260,23 @@ final class FtxDecoder {
         });
     }
 
+    /**
+     * Nudges the timing so the median DT heads for zero: a constant DT means the
+     * audio is older (or newer) than we think; signals then sit off-centre in
+     * the slot and the late ones get cut off.
+     */
+    private void autoTime(List<Decode> got) {
+        if (set == null || !set.ftxAutoTime || got.size() < 2) return;
+        float[] dts = new float[got.size()];
+        for (int i = 0; i < dts.length; i++) dts[i] = got.get(i).dt;
+        java.util.Arrays.sort(dts);
+        float med = dts[dts.length / 2];
+        if (Math.abs(med) < 0.1f) return;
+        int step = Math.round(med * 1000 * (got.size() >= 4 ? 0.7f : 0.4f));
+        set.ftxTimeCorrMs = Math.max(-4000, Math.min(4000, set.ftxTimeCorrMs + step));
+        Log.i(TAG, "FT timing: median DT " + med + " s -> correction " + set.ftxTimeCorrMs + " ms");
+    }
+
     private void runDecode(float[] audio, boolean ft4, long slot, long dial) {
         long t0 = System.currentTimeMillis();
         String[] lines = decodeNative(audio, ft4);
@@ -272,6 +293,7 @@ final class FtxDecoder {
             }
         }
         got.sort((a, b) -> Integer.compare(a.audioHz, b.audioHz));
+        autoTime(got);
         synchronized (decodes) {
             decodes.addAll(got);
             while (decodes.size() > 400) decodes.poll();
@@ -279,9 +301,11 @@ final class FtxDecoder {
         version++;
         java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
         c.setTimeInMillis(slot);
-        status = String.format(java.util.Locale.US, "%s  %02d:%02d:%02d  %d decode%s",
+        int corr = set != null ? set.ftxTimeCorrMs : 0;
+        status = String.format(java.util.Locale.US, "%s  %02d:%02d:%02d  %d decode%s%s",
                 ft4 ? "FT4" : "FT8", c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE),
-                c.get(java.util.Calendar.SECOND), got.size(), got.size() == 1 ? "" : "s");
+                c.get(java.util.Calendar.SECOND), got.size(), got.size() == 1 ? "" : "s",
+                corr == 0 ? "" : String.format(java.util.Locale.US, "   timing %+.1f s", corr / 1000.0));
         Log.i(TAG, status + " (" + (System.currentTimeMillis() - t0) + " ms)");
     }
 }

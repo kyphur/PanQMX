@@ -11,6 +11,9 @@ import android.util.Log;
 final class AudioIqSource implements SpectrumEngine.Source {
     private static final String TAG = "QMXPAN";
     private final AudioRecord rec;
+    private final android.media.AudioTimestamp ts = new android.media.AudioTimestamp();
+    private long framesRead;
+    private volatile long lastWallMs = -1;
 
     private AudioIqSource(AudioRecord rec) {
         this.rec = rec;
@@ -72,7 +75,20 @@ final class AudioIqSource implements SpectrumEngine.Source {
             if (r <= 0) return false;
             got += r;
         }
+        framesRead += frames;
+        // when was the newest frame we just read actually captured?
+        if (rec.getTimestamp(ts, android.media.AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+            long frameNs = ts.nanoTime + (framesRead - ts.framePosition) * 1_000_000_000L / SpectrumEngine.FS;
+            lastWallMs = System.currentTimeMillis() - (System.nanoTime() - frameNs) / 1_000_000L;
+        } else {
+            lastWallMs = -1;
+        }
         return true;
+    }
+
+    @Override
+    public long lastFrameWallMs() {
+        return lastWallMs;
     }
 
     @Override

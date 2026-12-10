@@ -18,6 +18,11 @@ final class SpectrumEngine {
         /** Blocking read of {@code frames} stereo frames (L,R interleaved). False = failed. */
         boolean read(float[] buf, int frames);
 
+        /** Wall-clock time (ms) the newest frame read was captured, or -1 if not known. */
+        default long lastFrameWallMs() {
+            return -1;
+        }
+
         void close();
     }
 
@@ -51,6 +56,7 @@ final class SpectrumEngine {
     SpectrumEngine(Settings set, RadioState radio) {
         this.set = set;
         this.radio = radio;
+        ftx.set = set;
     }
 
     /** Changes the source; the old one is closed by the signal thread. */
@@ -150,6 +156,8 @@ final class SpectrumEngine {
             }
             long readMs = System.currentTimeMillis();
             radio.lastDataMs = readMs;
+            long capMs = current.lastFrameWallMs();
+            if (capMs > 0 && Math.abs(readMs - capMs) < 3000) readMs = capMs;
 
             // --- DC removal, statistics, I/Q balance correction
             boolean swap = set.swapIq;
