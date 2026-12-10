@@ -1,1 +1,0 @@
-C:\Users\kyphu\Documents\Git_Repositories\QMX-Panadapter-Android\app\src\main\cpp\CMakeLists.txt
