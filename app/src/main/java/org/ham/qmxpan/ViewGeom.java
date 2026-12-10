@@ -1,0 +1,66 @@
+package org.ham.qmxpan;
+
+import android.graphics.RectF;
+
+/** Screen layout and frequency window, shared by the renderer and the overlay. */
+final class ViewGeom {
+    static final class Layout {
+        RectF spec, strip, wf, plot3d;
+    }
+
+    static Layout layout(int w, int h, int mode, float density) {
+        Layout l = new Layout();
+        float strip = 30 * density;
+        switch (mode) {
+            case 0:
+                l.plot3d = new RectF(0, 0, w, h);
+                break;
+            case 1: {
+                float sh = h * 0.35f;
+                l.spec = new RectF(0, 0, w, sh);
+                l.strip = new RectF(0, sh, w, sh + strip);
+                l.wf = new RectF(0, sh + strip, w, h);
+                break;
+            }
+            default: {
+                float th = h * 0.55f;
+                l.plot3d = new RectF(0, 0, w, th);
+                l.strip = new RectF(0, th, w, th + strip);
+                l.wf = new RectF(0, th + strip, w, h);
+                break;
+            }
+        }
+        return l;
+    }
+
+    /** Visible window as {low, high} in Hz relative to the I/Q centre (dial - IF offset). */
+    static float[] window(Settings s) {
+        int span = Settings.SPANS[Math.max(0, Math.min(Settings.SPANS.length - 1, s.spanIdx))];
+        if (span >= 48000) return new float[]{-24000, 24000};
+        float half = span / 2f;
+        float c = Math.max(-24000 + half, Math.min(24000 - half, s.ifOffsetHz));
+        return new float[]{c - half, c + half};
+    }
+
+    /** 3D camera result, published by the renderer for the overlay's labels and touch. */
+    static final class Geo3D {
+        final float[] mvp;
+        final float depth;
+
+        Geo3D(float[] mvp, float depth) {
+            this.mvp = mvp;
+            this.depth = depth;
+        }
+
+        /** Projects a world point to pixels inside {@code r}; returns {x, y}. */
+        float[] project(RectF r, float x, float y, float z) {
+            float[] m = mvp;
+            float cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+            float cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+            float cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+            float nx = cx / cw, ny = cy / cw;
+            return new float[]{r.left + (nx * 0.5f + 0.5f) * r.width(),
+                    r.top + (0.5f - ny * 0.5f) * r.height()};
+        }
+    }
+}

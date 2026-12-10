@@ -8,7 +8,7 @@ import android.view.View;
 
 import java.util.Arrays;
 
-/** White, high-contrast spectrum plot: -24 kHz .. +24 kHz around the I/Q centre. */
+/** Dark, high-contrast spectrum plot: -24 kHz .. +24 kHz around the I/Q centre. */
 final class SpectrumView extends View {
     private float[] db;
     private final Paint trace = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -21,19 +21,19 @@ final class SpectrumView extends View {
     SpectrumView(Context c) {
         super(c);
         density = c.getResources().getDisplayMetrics().density;
-        trace.setColor(Color.rgb(0, 40, 170));
+        trace.setColor(Color.rgb(79, 195, 247));
         trace.setStrokeWidth(2 * density);
         trace.setStyle(Paint.Style.STROKE);
-        grid.setColor(Color.rgb(215, 215, 215));
+        grid.setColor(Color.rgb(42, 50, 64));
         grid.setStrokeWidth(density);
-        centre.setColor(Color.rgb(190, 0, 0));
+        centre.setColor(Color.rgb(255, 82, 82));
         centre.setStrokeWidth(density);
-        border.setColor(Color.BLACK);
+        border.setColor(Color.rgb(85, 96, 112));
         border.setStyle(Paint.Style.STROKE);
         border.setStrokeWidth(density);
-        text.setColor(Color.BLACK);
+        text.setColor(Color.rgb(232, 238, 244));
         text.setTextSize(14 * density);
-        setBackgroundColor(Color.WHITE);
+        setBackgroundColor(Color.rgb(11, 14, 18));
     }
 
     void setData(float[] db) {

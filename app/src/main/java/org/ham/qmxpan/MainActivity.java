@@ -2,163 +2,464 @@ package org.ham.qmxpan;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.Typeface;
-import android.hardware.usb.UsbConstants;
-import android.hardware.usb.UsbDevice;
-import android.hardware.usb.UsbDeviceConnection;
-import android.hardware.usb.UsbEndpoint;
-import android.hardware.usb.UsbInterface;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.usb.UsbManager;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
-import android.media.AudioFormat;
 import android.media.AudioManager;
-import android.media.AudioRecord;
-import android.media.MediaRecorder;
+import android.opengl.GLSurfaceView;
 import android.os.Bundle;
-import android.util.Log;
-import android.util.TypedValue;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
+import java.util.function.IntSupplier;
 
-/**
- * Hardware test for a QMX/QMX+ on an Android tablet:
- *  1. Does the tablet see the QMX on USB (sound card + serial ports)?
- *  2. Does the QMX's I/Q audio arrive as true stereo?
- *  3. Can we read the dial frequency over CAT?
- */
+/** The panadapter: 3D / 2D spectrum of the QMX's I/Q, tap to tune, band buttons. */
 public class MainActivity extends Activity {
-    private static final String TAG = "QMXTEST";
-    private static final String ACTION_USB_PERMISSION = "org.ham.qmxpan.USB_PERMISSION";
-    private static final int SAMPLE_RATE = 48000;
-    private static final int FFT_SIZE = 4096;
+    static final int BG = Color.rgb(11, 14, 18);
+    static final int BAR = Color.rgb(21, 26, 33);
+    static final int BTN = Color.rgb(36, 44, 56);
+    static final int BTN_ON = Color.rgb(30, 91, 198);
+    static final int TEXT = Color.rgb(242, 245, 248);
+    static final int GREEN = Color.rgb(61, 220, 132);
+    static final int AMBER = Color.rgb(255, 179, 0);
+    static final int RED = Color.rgb(255, 82, 82);
 
-    private UsbManager usb;
-    private AudioManager audio;
-    private TextView out;
-    private ScrollView outScroll;
-    private SpectrumView spectrum;
-    private Button liveBtn;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private volatile boolean liveRunning;
-    private Thread liveThread;
-    private Runnable afterAudioPermission;
+    static final String[] BAND_NAMES = {"160", "80", "60", "40", "30", "20", "17", "15", "12", "10", "6"};
+    static final long[][] BAND_EDGES = {
+            {1_800_000, 2_000_000}, {3_500_000, 4_000_000}, {5_330_000, 5_410_000},
+            {7_000_000, 7_300_000}, {10_100_000, 10_150_000}, {14_000_000, 14_350_000},
+            {18_068_000, 18_168_000}, {21_000_000, 21_450_000}, {24_890_000, 24_990_000},
+            {28_000_000, 29_700_000}, {50_000_000, 54_000_000}};
+    static final long[] BAND_DEFAULT = {1_840_000, 3_573_000, 5_357_000, 7_074_000, 10_136_000,
+            14_074_000, 18_100_000, 21_074_000, 24_915_000, 28_074_000, 50_313_000};
 
-    private final BroadcastReceiver usbPermissionReceiver = new BroadcastReceiver() {
+    private final Settings set = new Settings();
+    private final RadioState radio = new RadioState();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
+    private SpectrumEngine engine;
+    private RadioController ctl;
+    private AudioManager am;
+    private GLSurfaceView gl;
+    private OverlayView overlay;
+    private TextView freqText, modeText, statusText;
+    private Button viewBtn, spanBtn, settingsBtn;
+    private Button[] bandBtns;
+    private View settingsPanel;
+    private LinearLayout topBox, topRow, buttonRow;
+    private long lastAudioTry;
+    private boolean resumed;
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            updateTopBar();
+            overlay.invalidate();
+            maybeReopenAudio();
+            ui.postDelayed(this, 100);
+        }
+    };
+
+    private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (!ACTION_USB_PERMISSION.equals(intent.getAction())) return;
-            if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
-                log("USB access allowed. Running the CAT test now...");
-                catTest();
-            } else {
-                log("USB access was refused. Tap 3. CAT test again and choose Allow.");
+            ctl.deviceChanged();
+            lastAudioTry = 0;
+        }
+    };
+
+    private final AudioDeviceCallback audioCb = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            lastAudioTry = 0;
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            for (AudioDeviceInfo d : removed) {
+                if (d.isSource() && (d.getType() == AudioDeviceInfo.TYPE_USB_DEVICE
+                        || d.getType() == AudioDeviceInfo.TYPE_USB_HEADSET)
+                        && engine.getSource() instanceof AudioIqSource) {
+                    engine.setSource(null);
+                    radio.audioConnected = false;
+                }
             }
         }
     };
 
+    // ------------------------------------------------------------------ lifecycle
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        usb = getSystemService(UsbManager.class);
-        audio = getSystemService(AudioManager.class);
+        prefs = getSharedPreferences("qmxpan", MODE_PRIVATE);
+        set.load(prefs);
+        radio.dialHz = prefs.getLong("dial", 14_074_000);
+        if (getIntent().hasExtra("demo")) set.demo = getIntent().getBooleanExtra("demo", false);
+
+        am = getSystemService(AudioManager.class);
+        engine = new SpectrumEngine(set, radio);
+        ctl = new RadioController(this, set, radio);
+
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        registerReceiver(usbPermissionReceiver, new IntentFilter(ACTION_USB_PERMISSION),
-                Context.RECEIVER_NOT_EXPORTED);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
         setContentView(buildUi());
-        log("Before testing: QMX switched on, IQ mode ON, and a USB DATA cable");
-        log("from the QMX to the tablet. Then tap the buttons 1, 2, 3 in order.");
+        hideSystemBars();
+
+        IntentFilter f = new IntentFilter();
+        f.addAction(RadioController.ACTION_USB_PERMISSION);
+        f.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        f.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        registerReceiver(usbReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        am.registerAudioDeviceCallback(audioCb, ui);
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        ctl.deviceChanged();
+        lastAudioTry = 0;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        lastAudioTry = 0;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        hideSystemBars();
+        gl.onResume();
+        engine.start();
+        ctl.start();
+        lastAudioTry = 0;
+        ui.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        ui.removeCallbacks(tick);
+        engine.stop();
+        radio.audioConnected = false;
+        ctl.stop();
+        gl.onPause();
+        prefs.edit().putLong("dial", radio.dialHz).apply();
+        set.save(prefs);
+        super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        stopLive();
-        unregisterReceiver(usbPermissionReceiver);
-        worker.shutdownNow();
+        unregisterReceiver(usbReceiver);
+        am.unregisterAudioDeviceCallback(audioCb);
         super.onDestroy();
     }
 
-    // ---------------------------------------------------------------- UI
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
 
-    private int dp(int v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
-                getResources().getDisplayMetrics());
+    private void hideSystemBars() {
+        WindowInsetsController c = getWindow().getInsetsController();
+        if (c != null) {
+            c.hide(WindowInsets.Type.systemBars());
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        }
+    }
+
+    // ------------------------------------------------------------------ audio source
+
+    private void maybeReopenAudio() {
+        if (!resumed) return;
+        if (set.demo) {
+            radio.demo = true;
+            radio.audioConnected = false;
+            if (!(engine.getSource() instanceof DemoIqSource)) {
+                engine.setSource(new DemoIqSource(radio, set));
+            }
+            return;
+        }
+        radio.demo = false;
+        if (engine.getSource() instanceof DemoIqSource) engine.setSource(null);
+        if (engine.getSource() != null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAudioTry < 2000) return;
+        lastAudioTry = now;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        AudioDeviceInfo dev = AudioIqSource.findUsbInput(am);
+        if (dev == null) return;
+        AudioIqSource src = AudioIqSource.open(am, dev);
+        if (src != null) {
+            engine.setSource(src);
+            radio.audioConnected = true;
+        }
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
     private View buildUi() {
-        final int pad = dp(16);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
-        root.setPadding(pad, pad, pad, pad);
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets b = insets.getInsets(WindowInsets.Type.systemBars());
-            v.setPadding(pad + b.left, pad + b.top, pad + b.right, pad + b.bottom);
-            return insets;
+        root.setBackgroundColor(BG);
+
+        // --- top bar
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setBackgroundColor(BAR);
+        top.setPadding(dp(16), dp(6), dp(12), dp(6));
+
+        freqText = text("14.074.000", 40, TEXT);
+        freqText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        top.addView(freqText);
+        modeText = text("USB", 22, TEXT);
+        modeText.setTypeface(Typeface.DEFAULT_BOLD);
+        modeText.setPadding(dp(12), dp(2), dp(12), dp(2));
+        modeText.setBackground(rounded(BTN));
+        LinearLayout.LayoutParams mp = wrap();
+        mp.leftMargin = dp(16);
+        top.addView(modeText, mp);
+        statusText = text("", 18, AMBER);
+        LinearLayout.LayoutParams sp = wrap();
+        sp.leftMargin = dp(16);
+        top.addView(statusText, sp);
+
+        View spacer = new View(this);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+
+        topRow = top;
+        buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        buttonRow.setGravity(Gravity.CENTER_VERTICAL);
+        viewBtn = button("", v -> {
+            set.viewMode = (set.viewMode + 1) % Settings.VIEW_NAMES.length;
+            set.save(prefs);
+            updateTopBar();
         });
-
-        TextView title = new TextView(this);
-        title.setText("QMX Hardware Test");
-        title.setTextColor(Color.BLACK);
-        title.setTextSize(26);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(title);
-
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.addView(button("1. Find QMX", v -> worker.execute(this::findQmx)));
-        buttons.addView(button("2. Stereo test", v -> requireAudio(this::stereoTest)));
-        buttons.addView(button("3. CAT test", v -> catTest()));
-        liveBtn = button("Live spectrum", v -> {
-            if (liveRunning) stopLive(); else requireAudio(this::startLive);
+        buttonRow.addView(viewBtn);
+        spanBtn = button("", v -> {
+            set.spanIdx = (set.spanIdx + 1) % Settings.SPANS.length;
+            set.save(prefs);
+            updateTopBar();
         });
-        buttons.addView(liveBtn);
-        buttons.addView(button("Copy results", v -> copyResults()));
-        root.addView(buttons);
+        buttonRow.addView(spanBtn);
+        settingsBtn = button("Settings", v ->
+                settingsPanel.setVisibility(settingsPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        buttonRow.addView(settingsBtn);
 
-        spectrum = new SpectrumView(this);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(280));
-        sp.topMargin = dp(8);
-        root.addView(spectrum, sp);
+        topBox = new LinearLayout(this);
+        topBox.setOrientation(LinearLayout.VERTICAL);
+        topBox.setBackgroundColor(BAR);
+        topBox.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(topBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        arrangeTopBar();
 
-        out = new TextView(this);
-        out.setTextColor(Color.BLACK);
-        out.setTextSize(16);
-        out.setTypeface(Typeface.MONOSPACE);
-        out.setTextIsSelectable(true);
-        outScroll = new ScrollView(this);
-        outScroll.addView(out);
-        LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        op.topMargin = dp(8);
-        root.addView(outScroll, op);
+        // --- graphics area
+        FrameLayout area = new FrameLayout(this);
+        PanRenderer renderer = new PanRenderer(engine, set, radio, getResources().getDisplayMetrics().density);
+        gl = new GLSurfaceView(this);
+        gl.setEGLContextClientVersion(3);
+        gl.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
+        gl.setPreserveEGLContextOnPause(true);
+        gl.setRenderer(renderer);
+        area.addView(gl);
+        overlay = new OverlayView(this, set, radio, renderer, ctl);
+        area.addView(overlay);
+        settingsPanel = buildSettings();
+        settingsPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(dp(400), ViewGroup.LayoutParams.MATCH_PARENT);
+        pp.gravity = Gravity.END;
+        area.addView(settingsPanel, pp);
+        root.addView(area, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // --- band bar
+        LinearLayout bands = new LinearLayout(this);
+        bands.setOrientation(LinearLayout.HORIZONTAL);
+        bands.setPadding(dp(12), dp(6), dp(12), dp(6));
+        bandBtns = new Button[BAND_NAMES.length];
+        for (int i = 0; i < BAND_NAMES.length; i++) {
+            final int b = i;
+            bandBtns[i] = button(BAND_NAMES[i] + " m", v -> goToBand(b));
+            bands.addView(bandBtns[i]);
+        }
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setBackgroundColor(BAR);
+        hs.addView(bands);
+        root.addView(hs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        updateTopBar();
         return root;
+    }
+
+    /** Landscape: buttons at the right of the frequency. Portrait: on a second row. */
+    private void arrangeTopBar() {
+        boolean portrait = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        ViewGroup parent = (ViewGroup) buttonRow.getParent();
+        if (parent != null) parent.removeView(buttonRow);
+        if (portrait) {
+            buttonRow.setPadding(dp(16), 0, dp(12), dp(8));
+            topBox.addView(buttonRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            buttonRow.setPadding(0, 0, 0, 0);
+            topRow.addView(buttonRow, wrap());
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        arrangeTopBar();
+    }
+
+    private View buildSettings() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(18), dp(14), dp(18), dp(18));
+
+        TextView title = text("Settings", 24, TEXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(title);
+
+        slider(col, "Contrast (dB range shown)", 20, 90, () -> set.contrastDb, v -> set.contrastDb = v,
+                v -> v + " dB");
+        slider(col, "Noise floor (darker / brighter)", -20, 20, () -> -set.floorOffsetDb,
+                v -> set.floorOffsetDb = -v, v -> (v > 0 ? "+" : "") + v + " dB");
+        slider(col, "Waterfall speed", 0, 2, () -> 2 - set.speed, v -> set.speed = 2 - v,
+                v -> Settings.SPEED_NAMES[2 - v]);
+        slider(col, "3D tilt (low / overhead)", 0, 100, () -> set.tilt, v -> set.tilt = v, v -> v + "%");
+        slider(col, "3D peak height", 0, 100, () -> set.height, v -> set.height = v, v -> v + "%");
+        toggle(col, "Hide the QMX's fixed spurs", set.hideSpurs, v -> set.hideSpurs = v);
+        toggle(col, "Automatic I/Q balance", set.iqBalance, v -> set.iqBalance = v);
+        toggle(col, "Swap I and Q (if signals move the wrong way)", set.swapIq, v -> set.swapIq = v);
+        slider(col, "Dial offset from I/Q centre (QMX: 12000 Hz)", 0, 240, () -> set.ifOffsetHz / 100,
+                v -> set.ifOffsetHz = v * 100, v -> (v * 100) + " Hz");
+        toggle(col, "Demo signals (no radio needed)", set.demo, v -> {
+            set.demo = v;
+            lastAudioTry = 0;
+        });
+
+        Button test = button("Open hardware test", v -> startActivity(new Intent(this, HwTestActivity.class)));
+        LinearLayout.LayoutParams tp = wrap();
+        tp.topMargin = dp(16);
+        col.addView(test, tp);
+        Button close = button("Close settings", v -> settingsPanel.setVisibility(View.GONE));
+        col.addView(close, tp);
+
+        ScrollView sv = new ScrollView(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(245, 21, 26, 33));
+        bg.setStroke(dp(1), Color.rgb(60, 72, 90));
+        sv.setBackground(bg);
+        sv.addView(col);
+        sv.setOnTouchListener((v, e) -> false);
+        sv.setClickable(true);
+        return sv;
+    }
+
+    private void slider(LinearLayout parent, String label, int min, int max, IntSupplier get,
+                        IntConsumer put, IntFunction<String> fmt) {
+        TextView t = text("", 17, TEXT);
+        LinearLayout.LayoutParams lp = wrap();
+        lp.topMargin = dp(14);
+        parent.addView(t, lp);
+        SeekBar sb = new SeekBar(this);
+        sb.setMin(min);
+        sb.setMax(max);
+        sb.setProgress(get.getAsInt());
+        t.setText(label + ":  " + fmt.apply(get.getAsInt()));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                put.accept(v);
+                t.setText(label + ":  " + fmt.apply(v));
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                set.save(prefs);
+            }
+        });
+        parent.addView(sb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+    }
+
+    private void toggle(LinearLayout parent, String label, boolean value, java.util.function.Consumer<Boolean> put) {
+        Switch s = new Switch(this);
+        s.setText(label);
+        s.setTextColor(TEXT);
+        s.setTextSize(17);
+        s.setChecked(value);
+        s.setOnCheckedChangeListener((b, v) -> {
+            put.accept(v);
+            set.save(prefs);
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        parent.addView(s, lp);
+    }
+
+    private TextView text(String s, float sp, int color) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        return t;
+    }
+
+    private GradientDrawable rounded(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(8));
+        return d;
     }
 
     private Button button(String label, View.OnClickListener l) {
@@ -166,436 +467,70 @@ public class MainActivity extends Activity {
         b.setText(label);
         b.setTextSize(18);
         b.setAllCaps(false);
+        b.setTextColor(TEXT);
+        b.setBackground(rounded(BTN));
+        b.setPadding(dp(16), dp(6), dp(16), dp(6));
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setStateListAnimator(null);
         b.setOnClickListener(l);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams p = wrap();
         p.rightMargin = dp(8);
         b.setLayoutParams(p);
         return b;
     }
 
-    private void log(String s) {
-        Log.i(TAG, s);
-        runOnUiThread(() -> {
-            out.append(s + "\n");
-            outScroll.post(() -> outScroll.fullScroll(View.FOCUS_DOWN));
-        });
+    private static LinearLayout.LayoutParams wrap() {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
-    private void clearLog() {
-        runOnUiThread(() -> out.setText(""));
-    }
+    private void updateTopBar() {
+        long hz = radio.dialHz;
+        freqText.setText(String.format(Locale.US, "%d.%03d.%03d", hz / 1_000_000, (hz / 1000) % 1000, hz % 1000));
+        modeText.setText(RadioState.modeName(radio.mode));
+        viewBtn.setText("View: " + Settings.VIEW_NAMES[set.viewMode]);
+        spanBtn.setText("Span " + Settings.SPANS[set.spanIdx] / 1000 + " kHz");
 
-    private void copyResults() {
-        ClipboardManager cm = getSystemService(ClipboardManager.class);
-        cm.setPrimaryClip(ClipData.newPlainText("QMX test results", out.getText()));
-        Toast.makeText(this, "Results copied", Toast.LENGTH_SHORT).show();
-    }
-
-    // ---------------------------------------------------------------- 1. Find QMX
-
-    private static String usbClassName(int c) {
-        switch (c) {
-            case UsbConstants.USB_CLASS_AUDIO: return "audio (sound card)";
-            case UsbConstants.USB_CLASS_COMM: return "serial port control (CDC)";
-            case UsbConstants.USB_CLASS_CDC_DATA: return "serial port data (CDC)";
-            case UsbConstants.USB_CLASS_HID: return "HID";
-            case UsbConstants.USB_CLASS_MASS_STORAGE: return "storage";
-            default: return "class " + c;
-        }
-    }
-
-    private static String audioTypeName(int t) {
-        switch (t) {
-            case AudioDeviceInfo.TYPE_USB_DEVICE: return "USB device";
-            case AudioDeviceInfo.TYPE_USB_HEADSET: return "USB headset";
-            case AudioDeviceInfo.TYPE_USB_ACCESSORY: return "USB accessory";
-            case AudioDeviceInfo.TYPE_BUILTIN_MIC: return "built-in mic";
-            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "Bluetooth";
-            case AudioDeviceInfo.TYPE_TELEPHONY: return "telephony";
-            case AudioDeviceInfo.TYPE_REMOTE_SUBMIX: return "remote submix";
-            default: return "type " + t;
-        }
-    }
-
-    private static boolean isUsbAudio(AudioDeviceInfo a) {
-        int t = a.getType();
-        return t == AudioDeviceInfo.TYPE_USB_DEVICE || t == AudioDeviceInfo.TYPE_USB_HEADSET;
-    }
-
-    private void findQmx() {
-        clearLog();
-        log("=== 1. USB devices the tablet sees ===");
-        boolean anyAudio = false, anyCdc = false;
-        if (usb.getDeviceList().isEmpty()) {
-            log("None. Check the cable is a DATA cable and the QMX is switched on.");
-        }
-        for (UsbDevice d : usb.getDeviceList().values()) {
-            String name;
-            try {
-                name = d.getManufacturerName() + " " + d.getProductName();
-            } catch (SecurityException e) {
-                name = "(name hidden until USB access is allowed)";
-            }
-            log(String.format(Locale.US, "%s  VID %04X  PID %04X", name, d.getVendorId(), d.getProductId()));
-            for (int i = 0; i < d.getInterfaceCount(); i++) {
-                UsbInterface intf = d.getInterface(i);
-                int c = intf.getInterfaceClass();
-                if (c == UsbConstants.USB_CLASS_AUDIO) anyAudio = true;
-                if (c == UsbConstants.USB_CLASS_CDC_DATA) anyCdc = true;
-                log(String.format(Locale.US, "  interface %d (alt %d): %s",
-                        intf.getId(), intf.getAlternateSetting(), usbClassName(c)));
-            }
-        }
-
-        log("");
-        log("=== Audio inputs Android offers ===");
-        AudioDeviceInfo[] ins = audio.getDevices(AudioManager.GET_DEVICES_INPUTS);
-        boolean usbIn = false;
-        for (AudioDeviceInfo a : ins) {
-            if (isUsbAudio(a)) usbIn = true;
-            log(String.format(Locale.US, "%s \"%s\"  channels %s  rates %s%s",
-                    audioTypeName(a.getType()), a.getProductName(),
-                    Arrays.toString(a.getChannelCounts()), Arrays.toString(a.getSampleRates()),
-                    isUsbAudio(a) ? "   <-- USB" : ""));
-        }
-
-        log("");
-        log("RESULT: USB sound card  " + (anyAudio ? "YES" : "NO"));
-        log("RESULT: USB serial port " + (anyCdc ? "YES" : "NO"));
-        log("RESULT: Android offers it as an audio input " + (usbIn ? "YES" : "NO"));
-        log(anyAudio && anyCdc && usbIn ? "Test 1 PASSED" : "Test 1 FAILED");
-    }
-
-    // ---------------------------------------------------------------- audio helpers
-
-    private void requireAudio(Runnable r) {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            r.run();
+        String st;
+        int col;
+        if (radio.demo) {
+            st = "DEMO signals";
+            col = AMBER;
+        } else if (radio.catConnected && radio.audioConnected) {
+            st = radio.looksMono ? "QMX connected - IQ mode is OFF" : "QMX connected";
+            col = radio.looksMono ? AMBER : GREEN;
+        } else if (radio.audioConnected) {
+            st = "Audio OK - waiting for CAT";
+            col = AMBER;
+        } else if (radio.catConnected) {
+            st = "CAT OK - no audio";
+            col = AMBER;
         } else {
-            afterAudioPermission = r;
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 1);
+            st = "QMX not connected";
+            col = RED;
+        }
+        statusText.setText(st);
+        statusText.setTextColor(col);
+
+        int cur = bandOf(hz);
+        for (int i = 0; i < bandBtns.length; i++) {
+            bandBtns[i].setBackground(rounded(i == cur ? BTN_ON : BTN));
         }
     }
 
-    @Override
-    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
-            if (afterAudioPermission != null) afterAudioPermission.run();
-        } else {
-            log("Audio permission refused - the stereo test needs it to hear the QMX.");
+    static int bandOf(long hz) {
+        for (int i = 0; i < BAND_EDGES.length; i++) {
+            if (hz >= BAND_EDGES[i][0] && hz <= BAND_EDGES[i][1]) return i;
         }
-        afterAudioPermission = null;
+        return -1;
     }
 
-    private AudioDeviceInfo findUsbInput() {
-        for (AudioDeviceInfo a : audio.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
-            if (isUsbAudio(a)) return a;
-        }
-        return null;
-    }
-
-    /** Opens a 48 kHz stereo float recorder on the given USB input, or returns null. */
-    @SuppressWarnings("MissingPermission")
-    private AudioRecord openRecorder(AudioDeviceInfo dev, boolean verbose) {
-        boolean unprocessed = "true".equals(
-                audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
-        int source = unprocessed ? MediaRecorder.AudioSource.UNPROCESSED
-                : MediaRecorder.AudioSource.VOICE_RECOGNITION;
-        int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_STEREO,
-                AudioFormat.ENCODING_PCM_FLOAT);
-        if (min <= 0) {
-            log("FAIL: Android will not record 48 kHz stereo (error " + min + ")");
-            return null;
-        }
-        AudioRecord rec;
-        try {
-            rec = new AudioRecord.Builder()
-                    .setAudioSource(source)
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                            .build())
-                    .setBufferSizeInBytes(Math.max(min * 4, FFT_SIZE * 2 * 4 * 4))
-                    .build();
-        } catch (Exception e) {
-            log("FAIL: could not open the recorder: " + e);
-            return null;
-        }
-        if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-            log("FAIL: recorder did not initialise");
-            rec.release();
-            return null;
-        }
-        rec.setPreferredDevice(dev);
-        if (verbose) {
-            log("Recording source: " + (unprocessed ? "UNPROCESSED (best)" : "VOICE_RECOGNITION"));
-        }
-        return rec;
-    }
-
-    private static boolean readFully(AudioRecord rec, float[] buf) {
-        int got = 0;
-        while (got < buf.length) {
-            int r = rec.read(buf, got, buf.length - got, AudioRecord.READ_BLOCKING);
-            if (r < 0) return false;
-            got += r;
-        }
-        return true;
-    }
-
-    // ---------------------------------------------------------------- 2. Stereo test
-
-    private void stereoTest() {
-        stopLive();
-        worker.execute(() -> {
-            clearLog();
-            log("=== 2. Stereo / I-Q test (about 3 seconds) ===");
-            AudioDeviceInfo dev = findUsbInput();
-            if (dev == null) {
-                log("FAIL: no USB audio input. Run test 1 first.");
-                return;
-            }
-            log("Using: \"" + dev.getProductName() + "\"");
-            AudioRecord rec = openRecorder(dev, true);
-            if (rec == null) return;
-
-            float[] buf = new float[FFT_SIZE * 2];
-            Fft fft = new Fft(FFT_SIZE);
-            float[] acc = new float[FFT_SIZE];
-            int blocks = 0;
-            double sL = 0, sR = 0, sLL = 0, sRR = 0, sLR = 0;
-            long frames = 0, same = 0;
-            float peak = 0;
-            try {
-                rec.startRecording();
-                // throw away the first ~0.5 s while the stream settles
-                for (int i = 0; i < 6; i++) {
-                    if (!readFully(rec, buf)) throw new IllegalStateException("read error");
-                }
-                AudioDeviceInfo routed = rec.getRoutedDevice();
-                log("Android routed the recording to: " + (routed == null ? "unknown"
-                        : audioTypeName(routed.getType()) + " \"" + routed.getProductName() + "\""));
-                log("Channels delivered: " + rec.getFormat().getChannelCount()
-                        + ", sample rate " + rec.getSampleRate() + " Hz");
-
-                int wanted = (int) (2.5 * SAMPLE_RATE / FFT_SIZE);
-                for (int bl = 0; bl < wanted; bl++) {
-                    if (!readFully(rec, buf)) throw new IllegalStateException("read error");
-                    for (int i = 0; i < FFT_SIZE; i++) {
-                        float l = buf[2 * i], r = buf[2 * i + 1];
-                        sL += l; sR += r;
-                        sLL += l * l; sRR += r * r; sLR += l * r;
-                        if (Math.abs(l - r) < 1e-7f) same++;
-                        peak = Math.max(peak, Math.max(Math.abs(l), Math.abs(r)));
-                    }
-                    frames += FFT_SIZE;
-                    fft.addPowerSpectrum(buf, acc);
-                    blocks++;
-                }
-            } catch (Exception e) {
-                log("FAIL: recording stopped: " + e);
-            } finally {
-                try { rec.stop(); } catch (Exception ignored) { }
-                rec.release();
-            }
-            if (frames == 0) return;
-
-            float[] db = fft.toDb(acc, blocks);
-            runOnUiThread(() -> spectrum.setData(db));
-
-            double mL = sL / frames, mR = sR / frames;
-            double vL = sLL / frames - mL * mL, vR = sRR / frames - mR * mR;
-            double cov = sLR / frames - mL * mR;
-            double corr = (vL > 0 && vR > 0) ? cov / Math.sqrt(vL * vR) : 0;
-            double levelL = 10 * Math.log10(vL + 1e-20), levelR = 10 * Math.log10(vR + 1e-20);
-            double samePct = 100.0 * same / frames;
-
-            log(String.format(Locale.US, "Left  (I) level %.1f dB", levelL));
-            log(String.format(Locale.US, "Right (Q) level %.1f dB", levelR));
-            log(String.format(Locale.US, "Peak sample %.3f (1.000 = full scale)", peak));
-            log(String.format(Locale.US, "Left/Right correlation %.3f (I/Q should be near 0)", corr));
-            log(String.format(Locale.US, "Samples where Left = Right: %.1f%%", samePct));
-            log("");
-            if (vL < 1e-12 && vR < 1e-12) {
-                log("RESULT: SILENT - no signal at all. Is the QMX on and connected?");
-                log("Test 2 FAILED (or inconclusive)");
-            } else if (samePct > 99 || Math.abs(corr) > 0.98) {
-                log("RESULT: Left and Right are the SAME, so this is mono.");
-                log("If IQ mode is OFF on the QMX, this is expected: turn it on and retry.");
-                log("If IQ mode is ON, the tablet is mixing to mono and Test 2 FAILED.");
-            } else if (vL < 1e-12 || vR < 1e-12) {
-                log("RESULT: only one channel has signal. Test 2 FAILED.");
-            } else {
-                log("RESULT: true stereo with independent Left and Right.");
-                log("Test 2 PASSED. The spectrum above should differ on its left");
-                log("and right halves (a real I/Q picture, not a mirror image).");
-            }
-        });
-    }
-
-    // ---------------------------------------------------------------- Live spectrum
-
-    private void startLive() {
-        AudioDeviceInfo dev = findUsbInput();
-        if (dev == null) {
-            log("Live: no USB audio input found.");
-            return;
-        }
-        liveRunning = true;
-        liveBtn.setText("Stop live");
-        liveThread = new Thread(() -> {
-            AudioRecord rec = openRecorder(dev, false);
-            if (rec == null) {
-                liveRunning = false;
-                runOnUiThread(() -> liveBtn.setText("Live spectrum"));
-                return;
-            }
-            Fft fft = new Fft(FFT_SIZE);
-            float[] buf = new float[FFT_SIZE * 2];
-            float[] acc = new float[FFT_SIZE];
-            float[] smooth = null;
-            try {
-                rec.startRecording();
-                while (liveRunning) {
-                    if (!readFully(rec, buf)) break;
-                    Arrays.fill(acc, 0);
-                    fft.addPowerSpectrum(buf, acc);
-                    float[] db = fft.toDb(acc, 1);
-                    if (smooth == null) smooth = db;
-                    else for (int i = 0; i < db.length; i++) smooth[i] = 0.6f * smooth[i] + 0.4f * db[i];
-                    final float[] show = smooth.clone();
-                    runOnUiThread(() -> spectrum.setData(show));
-                }
-            } catch (Exception e) {
-                log("Live stopped: " + e);
-            } finally {
-                try { rec.stop(); } catch (Exception ignored) { }
-                rec.release();
-            }
-        }, "live");
-        liveThread.start();
-        log("Live spectrum running. Tune the QMX and watch signals move.");
-    }
-
-    private void stopLive() {
-        liveRunning = false;
-        Thread t = liveThread;
-        if (t != null) {
-            try { t.join(1000); } catch (InterruptedException ignored) { }
-        }
-        liveThread = null;
-        if (liveBtn != null) runOnUiThread(() -> liveBtn.setText("Live spectrum"));
-    }
-
-    // ---------------------------------------------------------------- 3. CAT test
-
-    private UsbDevice findCdcDevice() {
-        for (UsbDevice d : usb.getDeviceList().values()) {
-            for (int i = 0; i < d.getInterfaceCount(); i++) {
-                if (d.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_CDC_DATA) return d;
-            }
-        }
-        return null;
-    }
-
-    private void catTest() {
-        worker.execute(() -> {
-            log("");
-            log("=== 3. CAT test ===");
-            UsbDevice d = findCdcDevice();
-            if (d == null) {
-                log("FAIL: no USB serial port found. Run test 1 first.");
-                return;
-            }
-            if (!usb.hasPermission(d)) {
-                log("Android will now ask to allow access to the QMX. Tap Allow / OK.");
-                PendingIntent pi = PendingIntent.getBroadcast(this, 0,
-                        new Intent(ACTION_USB_PERMISSION).setPackage(getPackageName()),
-                        PendingIntent.FLAG_MUTABLE);
-                usb.requestPermission(d, pi);
-                return;
-            }
-            UsbDeviceConnection conn = usb.openDevice(d);
-            if (conn == null) {
-                log("FAIL: could not open the USB device.");
-                return;
-            }
-            try {
-                List<UsbInterface> dataPorts = new ArrayList<>();
-                for (int i = 0; i < d.getInterfaceCount(); i++) {
-                    UsbInterface f = d.getInterface(i);
-                    if (f.getInterfaceClass() == UsbConstants.USB_CLASS_CDC_DATA
-                            && f.getAlternateSetting() == 0) dataPorts.add(f);
-                }
-                log("Serial ports found: " + dataPorts.size());
-                boolean ok = false;
-                int portNo = 0;
-                for (UsbInterface data : dataPorts) {
-                    portNo++;
-                    UsbInterface ctrl = null;
-                    for (int i = 0; i < d.getInterfaceCount(); i++) {
-                        UsbInterface f = d.getInterface(i);
-                        if (f.getId() == data.getId() - 1
-                                && f.getInterfaceClass() == UsbConstants.USB_CLASS_COMM) ctrl = f;
-                    }
-                    String reply = askPort(conn, ctrl, data, "FA;");
-                    log("Port " + portNo + " (interface " + data.getId() + ") answered: "
-                            + (reply.isEmpty() ? "(nothing)" : reply));
-                    Matcher m = Pattern.compile("FA(\\d{11});").matcher(reply);
-                    if (m.find()) {
-                        long hz = Long.parseLong(m.group(1));
-                        log(String.format(Locale.US, "Dial frequency: %,d Hz  (%.6f MHz)", hz, hz / 1e6));
-                        log("Test 3 PASSED - CAT works on port " + portNo);
-                        ok = true;
-                        break;
-                    }
-                }
-                if (!ok) log("Test 3 FAILED - no port answered the FA; command.");
-            } finally {
-                conn.close();
-            }
-        });
-    }
-
-    /** Opens one CDC serial port, sends a command, returns the reply (up to ';'). */
-    private String askPort(UsbDeviceConnection conn, UsbInterface ctrl, UsbInterface data, String cmd) {
-        UsbEndpoint in = null, outEp = null;
-        for (int i = 0; i < data.getEndpointCount(); i++) {
-            UsbEndpoint e = data.getEndpoint(i);
-            if (e.getType() != UsbConstants.USB_ENDPOINT_XFER_BULK) continue;
-            if (e.getDirection() == UsbConstants.USB_DIR_IN) in = e; else outEp = e;
-        }
-        if (in == null || outEp == null) return "(no bulk endpoints)";
-        if (ctrl != null && !conn.claimInterface(ctrl, true)) return "(could not claim control)";
-        if (!conn.claimInterface(data, true)) {
-            if (ctrl != null) conn.releaseInterface(ctrl);
-            return "(could not claim port)";
-        }
-        try {
-            if (ctrl != null) {
-                // 115200 8N1, then raise DTR + RTS
-                byte[] lineCoding = {0x00, (byte) 0xC2, 0x01, 0x00, 0, 0, 8};
-                conn.controlTransfer(0x21, 0x20, 0, ctrl.getId(), lineCoding, 7, 500);
-                conn.controlTransfer(0x21, 0x22, 0x03, ctrl.getId(), null, 0, 500);
-            }
-            byte[] tmp = new byte[512];
-            for (int i = 0; i < 10 && conn.bulkTransfer(in, tmp, tmp.length, 100) > 0; i++) {
-                // drain anything already waiting
-            }
-            byte[] b = cmd.getBytes(StandardCharsets.US_ASCII);
-            if (conn.bulkTransfer(outEp, b, b.length, 500) != b.length) return "(write failed)";
-            StringBuilder sb = new StringBuilder();
-            long end = System.currentTimeMillis() + 1000;
-            while (System.currentTimeMillis() < end && sb.indexOf(";") < 0) {
-                int r = conn.bulkTransfer(in, tmp, tmp.length, 200);
-                if (r > 0) sb.append(new String(tmp, 0, r, StandardCharsets.US_ASCII));
-            }
-            return sb.toString().trim();
-        } finally {
-            conn.releaseInterface(data);
-            if (ctrl != null) conn.releaseInterface(ctrl);
-        }
+    private void goToBand(int b) {
+        int cur = bandOf(radio.dialHz);
+        if (cur == b) return;
+        if (cur >= 0) prefs.edit().putLong("band" + cur, radio.dialHz).apply();
+        ctl.tune(prefs.getLong("band" + b, BAND_DEFAULT[b]));
+        updateTopBar();
     }
 }

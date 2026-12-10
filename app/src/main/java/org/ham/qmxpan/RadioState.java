@@ -1,0 +1,44 @@
+package org.ham.qmxpan;
+
+/** Live radio status, written by the CAT and signal threads, read by the UI. */
+final class RadioState {
+    volatile long dialHz = 14074000;
+    /** Kenwood MD code: 1 LSB, 2 USB, 3 CW, 4 FM, 5 AM, 6 DIGI, 7 CW-R, 9 DIGI-R. */
+    volatile int mode = 2;
+    volatile boolean catConnected;
+    volatile boolean audioConnected;
+    volatile boolean demo;
+    /** True when left and right audio are identical (IQ mode switched off). */
+    volatile boolean looksMono;
+    volatile long lastDataMs;
+
+    static String modeName(int m) {
+        switch (m) {
+            case 1: return "LSB";
+            case 2: return "USB";
+            case 3: return "CW";
+            case 4: return "FM";
+            case 5: return "AM";
+            case 6: return "DIGI";
+            case 7: return "CW-R";
+            case 9: return "DIGI-R";
+            default: return "MODE " + m;
+        }
+    }
+
+    /** Receive passband relative to the dial, in Hz: {low, high}. */
+    static int[] passband(int m) {
+        switch (m) {
+            case 1: return new int[]{-2700, -300};
+            case 3: case 7: return new int[]{-250, 250};
+            case 4: return new int[]{-6000, 6000};
+            case 5: return new int[]{-4000, 4000};
+            case 9: return new int[]{-2900, -200};
+            default: return new int[]{200, 2900};
+        }
+    }
+
+    static boolean isCw(int m) {
+        return m == 3 || m == 7;
+    }
+}
