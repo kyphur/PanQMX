@@ -15,14 +15,15 @@ import java.util.regex.Pattern;
 
 /**
  * Talks CAT to the QMX: polls the dial frequency and mode, and sends tune
- * requests. Only ever sends FA (frequency) and MD; (mode query) - never
+ * requests. Only ever sends FA/FB (frequency), FR; (which VFO) and MD; (mode query) - never
  * anything that transmits or changes other settings.
  */
 final class RadioController {
     static final String ACTION_USB_PERMISSION = "org.ham.qmxpan.USB_PERMISSION";
     static final int QMX_VID = 0x0483, QMX_PID = 0xA34C;
     private static final String TAG = "QMXPAN";
-    private static final Pattern FA = Pattern.compile("FA(\\d{11});");
+    private static final Pattern FA = Pattern.compile("F[AB](\\d{11});");
+    private static final Pattern FR = Pattern.compile("FR(\\d);");
     private static final Pattern MD = Pattern.compile("MD(\\d);");
 
     private final Context ctx;
@@ -84,7 +85,9 @@ final class RadioController {
     }
 
     private void loop() {
-        long lastFa = 0, lastMd = 0, lastTune = 0;
+        long lastFa = 0, lastMd = 0, lastTune = 0, lastLog = 0;
+        boolean frSupported = true;
+        int frMisses = 0;
         int misses = 0;
         while (running) {
             if (set.demo) {
@@ -99,33 +102,57 @@ final class RadioController {
                     continue;
                 }
                 misses = 0;
+                frSupported = true;
+                frMisses = 0;
+                lastMd = 0;
             }
             try {
                 long now = System.currentTimeMillis();
+                String vfoCmd = radio.vfo == 1 ? "FB" : "FA";
                 long t = pendingTune.getAndSet(-1);
                 if (t >= 0) {
-                    port.write(String.format(Locale.US, "FA%011d;", t));
+                    port.write(String.format(Locale.US, "%s%011d;", vfoCmd, t));
                     lastTune = now;
                     sleep(30);
                     continue;
-                }
-                if (now - lastTune > 400 && now - lastFa > 150) {
-                    lastFa = now;
-                    String r = port.query("FA;", 300);
-                    Matcher m = FA.matcher(r);
-                    if (m.find()) {
-                        misses = 0;
-                        if (System.currentTimeMillis() - lastTune > 400 && pendingTune.get() < 0) {
-                            radio.dialHz = Long.parseLong(m.group(1));
-                        }
-                    } else if (++misses >= 6) {
-                        throw new IOException("radio stopped answering");
-                    }
                 }
                 if (now - lastMd > 1000) {
                     lastMd = now;
                     Matcher m = MD.matcher(port.query("MD;", 300));
                     if (m.find()) radio.mode = Integer.parseInt(m.group(1));
+                    if (frSupported) {
+                        String fr = port.query("FR;", 300);
+                        Matcher f = FR.matcher(fr);
+                        if (f.find()) {
+                            frMisses = 0;
+                            int v = Integer.parseInt(f.group(1));
+                            if (v != radio.vfo) Log.i(TAG, "receive VFO now " + (v == 1 ? "B" : "A"));
+                            radio.vfo = v;
+                        } else if (++frMisses >= 3) {
+                            frSupported = false;
+                            Log.i(TAG, "radio does not answer FR; - assuming VFO A (last reply '" + fr.trim() + "')");
+                        }
+                    }
+                    continue;
+                }
+                if (now - lastTune > 400 && now - lastFa > 150) {
+                    lastFa = now;
+                    String r = port.query(vfoCmd + ";", 300);
+                    Matcher m = FA.matcher(r);
+                    if (now - lastLog > 2000) {
+                        lastLog = now;
+                        Log.i(TAG, vfoCmd + " reply: '" + r.trim() + "'  app dial " + radio.dialHz);
+                    }
+                    if (m.find()) {
+                        misses = 0;
+                        long hz = Long.parseLong(m.group(1));
+                        if (System.currentTimeMillis() - lastTune > 400 && pendingTune.get() < 0) {
+                            if (hz != radio.dialHz) Log.i(TAG, "dial now " + hz);
+                            radio.dialHz = hz;
+                        }
+                    } else if (++misses >= 6) {
+                        throw new IOException("radio stopped answering");
+                    }
                 }
                 sleep(20);
             } catch (IOException e) {

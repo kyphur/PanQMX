@@ -5,6 +5,8 @@ final class RadioState {
     volatile long dialHz = 14074000;
     /** Kenwood MD code: 1 LSB, 2 USB, 3 CW, 4 FM, 5 AM, 6 DIGI, 7 CW-R, 9 DIGI-R. */
     volatile int mode = 2;
+    /** Receive VFO: 0 = A, 1 = B. */
+    volatile int vfo = 0;
     volatile boolean catConnected;
     volatile boolean audioConnected;
     volatile boolean demo;

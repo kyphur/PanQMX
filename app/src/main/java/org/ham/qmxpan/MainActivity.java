@@ -488,7 +488,7 @@ public class MainActivity extends Activity {
     private void updateTopBar() {
         long hz = radio.dialHz;
         freqText.setText(String.format(Locale.US, "%d.%03d.%03d", hz / 1_000_000, (hz / 1000) % 1000, hz % 1000));
-        modeText.setText(RadioState.modeName(radio.mode));
+        modeText.setText(RadioState.modeName(radio.mode) + (radio.demo ? "" : "  VFO " + (radio.vfo == 1 ? "B" : "A")));
         viewBtn.setText("View: " + Settings.VIEW_NAMES[set.viewMode]);
         spanBtn.setText("Span " + Settings.SPANS[set.spanIdx] / 1000 + " kHz");
 
