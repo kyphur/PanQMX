@@ -135,6 +135,43 @@ final class FtxDecoder {
         return h;
     }
 
+    // ------------------------------------------------------------------ 3 kHz waterfall rows
+
+    static final int WF_BINS = 512;          // 0 .. 3000 Hz in 5.86 Hz steps
+    static final double WF_HZ_PER_BIN = (double) RATE / 2048;
+    private final Fft wfFft = new Fft(2048);
+    private final float[] wfIn = new float[2048], wfZero = new float[2048], wfPow = new float[2048];
+    private final ArrayDeque<byte[]> wfRows = new ArrayDeque<>();
+    private double wfFloor = Double.NaN;
+
+    /** New waterfall rows (oldest first) since the last call. */
+    void drainWaterfall(List<byte[]> out) {
+        synchronized (wfRows) {
+            out.addAll(wfRows);
+            wfRows.clear();
+        }
+    }
+
+    private void waterfallRow() {
+        for (int k = 0; k < 2048; k++) wfIn[k] = ring[(int) ((written - 2048 + k + RING) % RING)];
+        wfFft.powerShifted(wfIn, wfZero, wfPow);
+        float[] db = new float[WF_BINS];
+        for (int k = 0; k < WF_BINS; k++) db[k] = (float) (10 * Math.log10(wfPow[1024 + k] + 1e-20));
+        float[] s = db.clone();
+        java.util.Arrays.sort(s);
+        double f = s[(int) (WF_BINS * 0.3)];
+        wfFloor = Double.isNaN(wfFloor) ? f : wfFloor + (f - wfFloor) * 0.05;
+        byte[] row = new byte[WF_BINS];
+        for (int k = 0; k < WF_BINS; k++) {
+            int v = (int) ((db[k] - (wfFloor - 4)) / 30.0 * 255);
+            row[k] = (byte) Math.max(0, Math.min(255, v));
+        }
+        synchronized (wfRows) {
+            wfRows.add(row);
+            while (wfRows.size() > 100) wfRows.poll();
+        }
+    }
+
     /** Start over (decoder switched on, or audio restarted). */
     void reset() {
         written = 0;
@@ -189,6 +226,7 @@ final class FtxDecoder {
         uc = nu;
         ring[(int) (written % RING)] = (float) (br * uc - bi * us);
         written++;
+        if (written % 1200 == 0 && written >= 2048) waterfallRow();   // 10 rows a second
         if ((written & 1023) == 0) {
             double gg = Math.sqrt(uc * uc + us * us);
             uc /= gg;

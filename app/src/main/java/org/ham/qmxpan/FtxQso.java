@@ -14,7 +14,10 @@ import java.util.Locale;
  */
 final class FtxQso {
     static final int MAX_REPEATS = 8;
-    static final String[] NAMES = {"CQ", "Tx1", "Tx2", "Tx3", "Tx4", "Tx5"};
+    /** WSJT-X names: index 0 (CQ) is Tx6. */
+    static final String[] NAMES = {"Tx6", "Tx1", "Tx2", "Tx3", "Tx4", "Tx5"};
+    /** Button order on screen: Tx1 .. Tx5, then Tx6 (CQ), as in WSJT-X. */
+    static final int[] ORDER = {1, 2, 3, 4, 5, 0};
 
     private final Settings set;
     private final RadioState radio;
@@ -83,6 +86,21 @@ final class FtxQso {
     void halt() {
         setEnabled(false);
         note = "Stopped";
+    }
+
+    /** The station sending a message (for waterfall labels), or "". */
+    static String sender(String text) {
+        String[] t = text.trim().split("\s+");
+        String c;
+        if (t.length >= 2 && t[0].equals("CQ")) {
+            c = t.length > 2 && !looksLikeCall(t[1]) ? t[2] : t[1];
+        } else if (t.length >= 2) {
+            c = t[1];
+        } else {
+            return "";
+        }
+        c = c.replace("<", "").replace(">", "");
+        return looksLikeCall(c) ? c : "";
     }
 
     private static boolean looksLikeCall(String t) {

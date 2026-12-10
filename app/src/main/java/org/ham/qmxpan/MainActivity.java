@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private android.widget.ScrollView ftxScroll;
     private int ftxShown = -1;
     private FtxQso qso;
+    private FtxWaterfallView ftxWf;
     private View txBox;
     private Button txOnBtn, txSlotBtn;
     private TextView txHzText, txNote;
@@ -359,6 +360,9 @@ public class MainActivity extends Activity {
         overlay = new OverlayView(this, set, radio, renderer, ctl, spotFetcher);
         overlay.cw = engine.cw;
         area.addView(overlay);
+        ftxWf = new FtxWaterfallView(this, engine.ftx, qso, this::updateTx);
+        ftxWf.setVisibility(View.GONE);
+        area.addView(ftxWf, ftxWfParams());
         ftxPanel = buildFtxPanel();
         area.addView(ftxPanel, ftxPanelParams());
         settingsPanel = buildSettings();
@@ -466,6 +470,17 @@ public class MainActivity extends Activity {
         super.onConfigurationChanged(c);
         arrangeTopBar();
         ftxPanel.setLayoutParams(ftxPanelParams());
+        ftxWf.setLayoutParams(ftxWfParams());
+    }
+
+    /** The FT waterfall fills the display area not covered by the decode panel. */
+    private FrameLayout.LayoutParams ftxWfParams() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        if (m.widthPixels > m.heightPixels) p.rightMargin = Math.min(dp(560), (int) (m.widthPixels * 0.45f));
+        else p.bottomMargin = (int) (m.heightPixels * 0.3f);
+        return p;
     }
 
     /** Landscape: a column on the right. Portrait: a band across the bottom of the display. */
@@ -581,13 +596,13 @@ public class MainActivity extends Activity {
         box.addView(s1);
         LinearLayout r2 = new LinearLayout(this);
         for (int i = 0; i < 6; i++) {
-            final int k = i;
-            txMsgBtn[i] = smallButton("", v -> {
+            final int k = FtxQso.ORDER[i];
+            txMsgBtn[k] = smallButton("", v -> {
                 qso.select(k);
                 updateTx();
             });
-            txMsgBtn[i].setTypeface(Typeface.MONOSPACE);
-            r2.addView(txMsgBtn[i]);
+            txMsgBtn[k].setTypeface(Typeface.MONOSPACE);
+            r2.addView(txMsgBtn[k]);
         }
         android.widget.HorizontalScrollView s2 = new android.widget.HorizontalScrollView(this);
         s2.addView(r2);
@@ -613,7 +628,7 @@ public class MainActivity extends Activity {
                 : (ft4 ? "Slot 2nd" : "Slot 2nd (:15/:45)"));
         for (int i = 0; i < 6; i++) {
             String m = qso.message(i);
-            txMsgBtn[i].setText(m.isEmpty() ? FtxQso.NAMES[i] + ": -" : m);
+            txMsgBtn[i].setText(FtxQso.NAMES[i] + "  " + (m.isEmpty() ? "-" : m));
             txMsgBtn[i].setEnabled(!m.isEmpty());
             txMsgBtn[i].setBackground(rounded(i == qso.selected ? BTN_ON : BTN));
         }
@@ -978,6 +993,8 @@ public class MainActivity extends Activity {
         ftxBtn.setText(set.ftxDecode ? ftName + ": On" : "FT8/FT4: Off");
         ftxBtn.setBackground(rounded(set.ftxDecode ? BTN_ON : BTN));
         ftxPanel.setVisibility(set.ftxDecode ? View.VISIBLE : View.GONE);
+        ftxWf.setVisibility(set.ftxDecode ? View.VISIBLE : View.GONE);
+        if (set.ftxDecode) ftxWf.invalidate();
         if (set.ftxDecode) updateFtxPanel();
         cwStrip.setVisibility(set.cwDecode ? View.VISIBLE : View.GONE);
         if (set.cwDecode) updateCwLines();
