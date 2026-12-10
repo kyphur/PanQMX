@@ -76,7 +76,7 @@ final class RadioController {
         if (!set.demo) pendingTune.set(hz);
     }
 
-    /** Changes the radio's mode (Kenwood MD code: 1 LSB, 2 USB, 3 CW, 6 DIGI). */
+    /** Changes the radio's mode (Kenwood MD code: 1 LSB, 2 USB, 3 CW, 5 AM, 6 DIGI). */
     void setMode(int md) {
         radio.mode = md;
         if (!set.demo) pendingMode.set(md);

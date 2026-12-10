@@ -593,7 +593,7 @@ public class MainActivity extends Activity {
     }
 
     /** Modes the QMX has, as Kenwood MD codes. */
-    private static final int[] MODES = {1, 2, 3, 6};
+    private static final int[] MODES = {1, 2, 3, 5, 6};
     private android.widget.PopupWindow modeMenu;
 
     /** Drop-down under the mode chip; picking one sets the radio's mode over CAT. */
