@@ -262,7 +262,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
                     GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, rowBuf);
         }
 
-        long iqCentre = radio.dialHz - set.ifOffsetHz;
+        long iqCentre = radio.dialHz - set.dialRel(radio.mode);
         offBuf.clear();
         for (int i = 0; i < ROWS; i++) {
             offBuf.put(rowValid[i] ? (float) (rowCentre[i] - iqCentre) : 1e9f);
@@ -283,7 +283,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
         bindTex(4, texPeak);
 
         ViewGeom.Layout lay = ViewGeom.layout(w, h, set, density);
-        float[] win = ViewGeom.window(set);
+        float[] win = ViewGeom.window(set, set.dialRel(radio.mode));
         if (lay.spec != null) drawSpectrum(lay.spec, win);
         if (lay.wf != null) drawWaterfall(lay.wf, win);
         if (lay.plot3d != null) draw3d(lay.plot3d, win);

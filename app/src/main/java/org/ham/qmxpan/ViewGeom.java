@@ -45,12 +45,12 @@ final class ViewGeom {
         return l;
     }
 
-    /** Visible window as {low, high} in Hz relative to the I/Q centre (dial - IF offset). */
-    static float[] window(Settings s) {
+    /** Visible window as {low, high} in Hz relative to the I/Q centre; dialRel = dial - I/Q centre. */
+    static float[] window(Settings s, int dialRel) {
         int span = Settings.SPANS[Math.max(0, Math.min(Settings.SPANS.length - 1, s.spanIdx))];
         if (span >= 48000) return new float[]{-24000, 24000};
         float half = span / 2f;
-        float c = Math.max(-24000 + half, Math.min(24000 - half, s.ifOffsetHz));
+        float c = Math.max(-24000 + half, Math.min(24000 - half, dialRel));
         return new float[]{c - half, c + half};
     }
 

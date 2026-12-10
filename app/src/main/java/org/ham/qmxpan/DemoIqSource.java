@@ -133,7 +133,7 @@ final class DemoIqSource implements SpectrumEngine.Source {
 
         long dial = radio.dialHz;
         long base = dial / 1_000_000 * 1_000_000;
-        double iqCentre = dial - set.ifOffsetHz;
+        double iqCentre = dial - set.dialRel(radio.mode);
         for (int k = 0; k < frames; k++) {
             buf[2 * k] = (float) (rnd.nextGaussian() * 0.0015);
             buf[2 * k + 1] = (float) (rnd.nextGaussian() * 0.0015);

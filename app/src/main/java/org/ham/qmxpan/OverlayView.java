@@ -139,9 +139,9 @@ final class OverlayView extends View {
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         ViewGeom.Layout lay = ViewGeom.layout(w, h, set, dens);
-        float[] win = ViewGeom.window(set);
+        float[] win = ViewGeom.window(set, set.dialRel(radio.mode));
         long dialHz = radio.dialHz;
-        long iqCentre = dialHz - set.ifOffsetHz;
+        long iqCentre = dialHz - set.dialRel(radio.mode);
         double lo = iqCentre + win[0], hi = iqCentre + win[1];
         int[] pb = RadioState.passband(radio.mode);
         double step = tickStep(hi - lo);
@@ -439,9 +439,9 @@ final class OverlayView extends View {
     /** Frequency under an x position, or NaN if not over a plot. */
     private double freqAt(float x, float y) {
         ViewGeom.Layout lay = ViewGeom.layout(getWidth(), getHeight(), set, dens);
-        float[] win = ViewGeom.window(set);
-        double lo = radio.dialHz - set.ifOffsetHz + win[0];
-        double hi = radio.dialHz - set.ifOffsetHz + win[1];
+        float[] win = ViewGeom.window(set, set.dialRel(radio.mode));
+        double lo = radio.dialHz - set.dialRel(radio.mode) + win[0];
+        double hi = radio.dialHz - set.dialRel(radio.mode) + win[1];
         RectF[] flat = {lay.spec, lay.strip, lay.wf, lay.planFollows3d ? null : lay.plan};
         for (RectF r : flat) {
             if (r != null && r.contains(x, y)) return lo + (x - r.left) / r.width() * (hi - lo);
@@ -460,7 +460,7 @@ final class OverlayView extends View {
     }
 
     private double hzPerPixel() {
-        float[] win = ViewGeom.window(set);
+        float[] win = ViewGeom.window(set, set.dialRel(radio.mode));
         return (win[1] - win[0]) / Math.max(1.0, getWidth() * (set.viewMode == 0 ? ViewGeom.FRONT_SPAN : 1.0));
     }
 

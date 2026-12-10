@@ -18,6 +18,8 @@ final class Settings {
     volatile int tilt = 50;
     volatile int height = 50;
     volatile int ifOffsetHz = 12000;
+    /** QMX CW pitch (sidetone): in CW the radio moves its I/Q centre down by this much. */
+    volatile int cwPitchHz = 600;
     volatile boolean hideSpurs = true;
     volatile boolean iqBalance = true;
     volatile boolean swapIq = false;
@@ -50,6 +52,7 @@ final class Settings {
         tilt = p.getInt("tilt", tilt);
         height = p.getInt("height", height);
         ifOffsetHz = p.getInt("ifOffsetHz", ifOffsetHz);
+        cwPitchHz = p.getInt("cwPitchHz", cwPitchHz);
         hideSpurs = p.getBoolean("hideSpurs", hideSpurs);
         iqBalance = p.getBoolean("iqBalance", iqBalance);
         swapIq = p.getBoolean("swapIq", swapIq);
@@ -66,6 +69,7 @@ final class Settings {
                 .putInt("tilt", tilt)
                 .putInt("height", height)
                 .putInt("ifOffsetHz", ifOffsetHz)
+                .putInt("cwPitchHz", cwPitchHz)
                 .putBoolean("hideSpurs", hideSpurs)
                 .putBoolean("iqBalance", iqBalance)
                 .putBoolean("swapIq", swapIq)
@@ -79,5 +83,15 @@ final class Settings {
                 .putBoolean("showDigiMarks", showDigiMarks)
                 .putInt("licence", licence)
                 .apply();
+    }
+
+    /**
+     * How far the dial sits above the I/Q centre, in Hz. In CW the QMX hears a
+     * signal on the dial as a tone at the pitch, so its I/Q centre is lower by the pitch.
+     */
+    int dialRel(int mode) {
+        if (mode == 3) return ifOffsetHz + cwPitchHz;
+        if (mode == 7) return ifOffsetHz - cwPitchHz;
+        return ifOffsetHz;
     }
 }

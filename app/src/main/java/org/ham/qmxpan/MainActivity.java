@@ -508,6 +508,8 @@ public class MainActivity extends Activity {
         toggle(col, "Swap I and Q (if signals move the wrong way)", set.swapIq, v -> set.swapIq = v);
         slider(col, "Dial offset from I/Q centre (QMX: 12000 Hz)", 0, 240, () -> set.ifOffsetHz / 100,
                 v -> set.ifOffsetHz = v * 100, v -> (v * 100) + " Hz");
+        slider(col, "CW pitch (set to match the QMX sidetone)", 30, 100, () -> set.cwPitchHz / 10,
+                v -> set.cwPitchHz = v * 10, v -> (v * 10) + " Hz");
         toggle(col, "Demo signals (no radio needed)", set.demo, v -> {
             set.demo = v;
             lastAudioTry = 0;

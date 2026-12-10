@@ -154,8 +154,9 @@ final class SpectrumEngine {
             radio.looksMono = mono;
             boolean bal = set.iqBalance && !mono;
             boolean cwOn = set.cwDecode;
-            if (cwOn && radio.dialHz != cwDial) {
-                cwDial = radio.dialHz;
+            long cwKey = radio.dialHz - set.dialRel(radio.mode);   // I/Q centre: moves with dial or mode
+            if (cwOn && cwKey != cwDial) {
+                cwDial = cwKey;
                 cw.retune();
             }
             double p = eIQ / eII;
@@ -213,13 +214,13 @@ final class SpectrumEngine {
             float base = (float) (floor - 6 + set.floorOffsetDb);
             float range = Math.max(10, set.contrastDb);
 
-            if (cwOn) cw.track(findCwPeak(db, set.ifOffsetHz, floor));
+            if (cwOn) cw.track(findCwPeak(db, set.dialRel(radio.mode), floor));
 
             byte[] lv = new byte[N];
             toLevels(db, base, range, lv);
 
             // Peak hold: remembers recent highs, falling back about 8 dB per second.
-            long centreNow = radio.dialHz - set.ifOffsetHz;
+            long centreNow = radio.dialHz - set.dialRel(radio.mode);
             if (centreNow != peakCentre) {
                 Arrays.fill(peak, 0);
                 peakCentre = centreNow;
@@ -242,7 +243,7 @@ final class SpectrumEngine {
                 }
                 byte[] rb = new byte[N];
                 toLevels(db, base, range, rb);
-                row = new Row(rb, radio.dialHz - set.ifOffsetHz);
+                row = new Row(rb, radio.dialHz - set.dialRel(radio.mode));
                 Arrays.fill(acc, 0);
                 accCount = 0;
             }
