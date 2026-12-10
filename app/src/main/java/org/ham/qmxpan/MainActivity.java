@@ -274,6 +274,7 @@ public class MainActivity extends Activity {
         modeText.setTypeface(Typeface.DEFAULT_BOLD);
         modeText.setPadding(dp(12), dp(2), dp(12), dp(2));
         modeText.setBackground(rounded(BTN));
+        modeText.setOnClickListener(v -> showModeMenu());
         LinearLayout.LayoutParams mp = wrap();
         mp.leftMargin = dp(16);
         top.addView(modeText, mp);
@@ -589,6 +590,46 @@ public class MainActivity extends Activity {
         d.setColor(color);
         d.setCornerRadius(dp(8));
         return d;
+    }
+
+    /** Modes the QMX has, as Kenwood MD codes. */
+    private static final int[] MODES = {1, 2, 3, 6};
+    private android.widget.PopupWindow modeMenu;
+
+    /** Drop-down under the mode chip; picking one sets the radio's mode over CAT. */
+    private void showModeMenu() {
+        if (modeMenu != null && modeMenu.isShowing()) {
+            modeMenu.dismiss();
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(BAR);
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), Color.rgb(60, 70, 85));
+        box.setBackground(bg);
+        android.widget.PopupWindow pw = new android.widget.PopupWindow(box,
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        for (int md : MODES) {
+            Button b = button(RadioState.modeName(md), v -> {
+                ctl.setMode(md);
+                pw.dismiss();
+                updateTopBar();
+            });
+            b.setTextSize(22);
+            b.setMinWidth(dp(150));
+            b.setBackground(rounded(md == radio.mode ? BTN_ON : BTN));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(6);
+            box.addView(b, lp);
+        }
+        pw.setElevation(dp(8));
+        pw.setOnDismissListener(() -> modeMenu = null);
+        modeMenu = pw;
+        pw.showAsDropDown(modeText, 0, dp(6));
     }
 
     private Button button(String label, View.OnClickListener l) {

@@ -15,8 +15,9 @@ import java.util.regex.Pattern;
 
 /**
  * Talks CAT to the QMX: polls the dial frequency and mode, and sends tune
- * requests. Only ever sends FA/FB (frequency), FR; (which VFO) and MD; (mode query) - never
- * anything that transmits or changes other settings.
+ * requests. Only ever sends FA/FB (frequency), FR; (which VFO) and MD (mode query, or
+ * setting the mode when the operator picks one) - never anything that transmits or
+ * changes other settings.
  */
 final class RadioController {
     static final String ACTION_USB_PERMISSION = "org.ham.qmxpan.USB_PERMISSION";
@@ -31,6 +32,8 @@ final class RadioController {
     private final Settings set;
     private final RadioState radio;
     private final AtomicLong pendingTune = new AtomicLong(-1);
+    private final java.util.concurrent.atomic.AtomicInteger pendingMode =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
     private volatile boolean running;
     private volatile boolean permissionAsked;
     private Thread thread;
@@ -73,6 +76,12 @@ final class RadioController {
         if (!set.demo) pendingTune.set(hz);
     }
 
+    /** Changes the radio's mode (Kenwood MD code: 1 LSB, 2 USB, 3 CW, 6 DIGI). */
+    void setMode(int md) {
+        radio.mode = md;
+        if (!set.demo) pendingMode.set(md);
+    }
+
     static UsbDevice findQmx(UsbManager usb) {
         // Exact QMX first; otherwise another QRP Labs (same vendor ID) device with a serial port.
         UsbDevice similar = null;
@@ -113,6 +122,14 @@ final class RadioController {
                 if (t >= 0) {
                     port.write(String.format(Locale.US, "%s%011d;", vfoCmd, t));
                     lastTune = now;
+                    sleep(30);
+                    continue;
+                }
+                int md = pendingMode.getAndSet(-1);
+                if (md >= 0) {
+                    port.write("MD" + md + ";");
+                    Log.i(TAG, "mode set to " + RadioState.modeName(md));
+                    lastMd = now;   // give the radio a second before asking again
                     sleep(30);
                     continue;
                 }
