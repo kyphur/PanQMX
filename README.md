@@ -140,4 +140,10 @@ On Windows, if `java` is not on your path, point `JAVA_HOME` at Android Studio's
 - **QRP Labs** for the QMX and its published CAT command reference.
 - Spot data from [DX Summit](https://www.dxsummit.fi/), [POTA](https://pota.app/) and [WWFF](https://wwff.co/).
 
+## Licence
+
+PanQMX is free and open source under the [MIT licence](LICENSE): anyone may use, copy, change and share it, including in their own projects, as long as the copyright notice is kept. It comes with no warranty.
+
+The bundled ft8_lib keeps its own MIT licence (`app/src/main/cpp/ft8_lib/LICENSE`).
+
 73 de N4IEE
