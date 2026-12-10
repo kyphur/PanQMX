@@ -90,7 +90,7 @@ final class FtxQso {
 
     /** The station sending a message (for waterfall labels), or "". */
     static String sender(String text) {
-        String[] t = text.trim().split("\s+");
+        String[] t = text.trim().split("\\s+");
         String c;
         if (t.length >= 2 && t[0].equals("CQ")) {
             c = t.length > 2 && !looksLikeCall(t[1]) ? t[2] : t[1];
