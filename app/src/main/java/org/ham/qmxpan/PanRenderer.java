@@ -40,7 +40,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
     volatile ViewGeom.Geo3D geo;
 
     private int w, h;
-    private int texWf, texLive, texOff, texPal;
+    private int texWf, texLive, texOff, texPal, texPeak;
     private int progWf, progSpec, prog3d;
     private int vboQuad, vboSpec, vboMesh, iboTri, iboLine;
     private int triCount, lineCount;
@@ -85,6 +85,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
             + "out vec4 o;\n"
             + "void main(){\n"
             + "  if (uMode == 1) { o = vec4(0.88, 0.95, 1.0, 1.0); return; }\n"
+            + "  if (uMode == 2) { o = vec4(1.0, 0.72, 0.25, 0.85); return; }\n"
             + "  vec3 c = texture(uPal, vec2(vLvl, 0.5)).rgb;\n"
             + "  o = vec4(c * 0.85, 0.9);\n"
             + "}\n";
@@ -161,6 +162,8 @@ final class PanRenderer implements GLSurfaceView.Renderer {
         texWf = makeTex(GLES30.GL_R8, BINS, ROWS, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE,
                 ByteBuffer.allocateDirect(BINS * ROWS), true);
         texLive = makeTex(GLES30.GL_R8, BINS, 1, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE,
+                ByteBuffer.allocateDirect(BINS), true);
+        texPeak = makeTex(GLES30.GL_R8, BINS, 1, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE,
                 ByteBuffer.allocateDirect(BINS), true);
         texOff = makeTex(GLES30.GL_R32F, 1, ROWS, GLES30.GL_RED, GLES30.GL_FLOAT,
                 ByteBuffer.allocateDirect(ROWS * 4), false);
@@ -250,6 +253,15 @@ final class PanRenderer implements GLSurfaceView.Renderer {
                     GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, rowBuf);
         }
 
+        byte[] pk = engine.takePeak();
+        if (pk != null) {
+            rowBuf.clear();
+            rowBuf.put(pk).flip();
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texPeak);
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, BINS, 1,
+                    GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, rowBuf);
+        }
+
         long iqCentre = radio.dialHz - set.ifOffsetHz;
         offBuf.clear();
         for (int i = 0; i < ROWS; i++) {
@@ -268,6 +280,7 @@ final class PanRenderer implements GLSurfaceView.Renderer {
         bindTex(1, texOff);
         bindTex(2, texPal);
         bindTex(3, texLive);
+        bindTex(4, texPeak);
 
         ViewGeom.Layout lay = ViewGeom.layout(w, h, set, density);
         float[] win = ViewGeom.window(set);
@@ -295,6 +308,13 @@ final class PanRenderer implements GLSurfaceView.Renderer {
         uniInt(progSpec, "uMode", 0);
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, LINE_PTS * 2);
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 16, 8);
+        if (set.peakHold) {
+            uniInt(progSpec, "uLive", 4);
+            uniInt(progSpec, "uMode", 2);
+            GLES30.glLineWidth(Math.max(1f, density));
+            GLES30.glDrawArrays(GLES30.GL_LINE_STRIP, 0, LINE_PTS);
+            uniInt(progSpec, "uLive", 3);
+        }
         uniInt(progSpec, "uMode", 1);
         GLES30.glLineWidth(Math.max(1f, 1.5f * density));
         GLES30.glDrawArrays(GLES30.GL_LINE_STRIP, 0, LINE_PTS);

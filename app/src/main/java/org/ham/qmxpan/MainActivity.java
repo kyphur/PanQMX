@@ -373,6 +373,7 @@ public class MainActivity extends Activity {
                 v -> BandPlan.CLASS_NAMES[v]);
         toggle(col, "Show band plan bar", set.showPlan, v -> set.showPlan = v);
         toggle(col, "Show FT8 / FT4 markers", set.showDigiMarks, v -> set.showDigiMarks = v);
+        toggle(col, "Peak hold line (2D spectrum, amber)", set.peakHold, v -> set.peakHold = v);
         toggle(col, "Spots: DX cluster (DXSummit) - blue", set.showDx, v -> set.showDx = v);
         toggle(col, "Spots: POTA parks - green", set.showPota, v -> set.showPota = v);
         toggle(col, "Spots: WWFF - lime", set.showWwff, v -> set.showWwff = v);

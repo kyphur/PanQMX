@@ -28,11 +28,13 @@ final class Settings {
     volatile int licence = 0;
 
     volatile boolean showDx = true;
+    volatile boolean peakHold = true;
     volatile boolean showPota = true;
     volatile boolean showWwff = true;
 
     void load(SharedPreferences p) {
         showDx = p.getBoolean("showDx", showDx);
+        peakHold = p.getBoolean("peakHold", peakHold);
         showPota = p.getBoolean("showPota", showPota);
         showWwff = p.getBoolean("showWwff", showWwff);
         showPlan = p.getBoolean("showPlan", showPlan);
@@ -68,6 +70,7 @@ final class Settings {
                 .putBoolean("demo", demo)
                 .putBoolean("showPlan", showPlan)
                 .putBoolean("showDx", showDx)
+                .putBoolean("peakHold", peakHold)
                 .putBoolean("showPota", showPota)
                 .putBoolean("showWwff", showWwff)
                 .putBoolean("showDigiMarks", showDigiMarks)

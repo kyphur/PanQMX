@@ -40,6 +40,8 @@ final class SpectrumEngine {
     private final Object lock = new Object();
     private final ArrayDeque<Row> rows = new ArrayDeque<>();
     private byte[] live;
+    private byte[] peakBytes;
+    private boolean peakNew;
     private boolean liveNew;
 
     SpectrumEngine(Settings set, RadioState radio) {
@@ -85,6 +87,14 @@ final class SpectrumEngine {
         }
     }
 
+    byte[] takePeak() {
+        synchronized (lock) {
+            if (!peakNew) return null;
+            peakNew = false;
+            return peakBytes;
+        }
+    }
+
     void drainRows(List<Row> out) {
         synchronized (lock) {
             out.addAll(rows);
@@ -106,6 +116,8 @@ final class SpectrumEngine {
         double floor = -100;
         boolean floorInit = false;
         Source current = null;
+        float[] peak = new float[N];
+        long peakCentre = Long.MIN_VALUE;
 
         while (running) {
             Source want = source;
@@ -195,6 +207,20 @@ final class SpectrumEngine {
             byte[] lv = new byte[N];
             toLevels(db, base, range, lv);
 
+            // Peak hold: remembers recent highs, falling back about 8 dB per second.
+            long centreNow = radio.dialHz - set.ifOffsetHz;
+            if (centreNow != peakCentre) {
+                Arrays.fill(peak, 0);
+                peakCentre = centreNow;
+            }
+            float decay = 255f * 8f / range / (FS / (float) HOP);
+            byte[] pk = new byte[N];
+            for (int k = 0; k < N; k++) {
+                float v = Math.max(lv[k] & 0xff, peak[k] - decay);
+                peak[k] = v;
+                pk[k] = (byte) (int) v;
+            }
+
             for (int k = 0; k < N; k++) acc[k] += avg[k];
             accCount++;
             Row row = null;
@@ -212,6 +238,8 @@ final class SpectrumEngine {
             synchronized (lock) {
                 live = lv;
                 liveNew = true;
+                peakBytes = pk;
+                peakNew = true;
                 if (row != null) {
                     rows.add(row);
                     while (rows.size() > 64) rows.poll();
