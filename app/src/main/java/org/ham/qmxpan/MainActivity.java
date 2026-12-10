@@ -74,8 +74,13 @@ public class MainActivity extends Activity {
     private View digitPanel;
     private Button[] digitBtns;
     private Button viewBtn, spanBtn, settingsBtn, cwBtn;
+    private static final int CW_LINES = 4;
     private LinearLayout cwStrip;
-    private TextView cwWpm, cwText;
+    private TextView cwIdle;
+    private final LinearLayout[] cwRow = new LinearLayout[CW_LINES];
+    private final TextView[] cwFreq = new TextView[CW_LINES], cwCall = new TextView[CW_LINES],
+            cwSpeed = new TextView[CW_LINES], cwLine = new TextView[CW_LINES];
+    private final long[] cwRowHz = new long[CW_LINES];
     private Button[] bandBtns;
     private View settingsPanel;
     private LinearLayout topBox, topRow, buttonRow;
@@ -348,26 +353,52 @@ public class MainActivity extends Activity {
         area.addView(digitPanel, dp);
         root.addView(area, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // --- Morse decoder read-out (tap to clear)
+        // --- Morse decoder read-out: one line per signal (tap a line to tune to it,
+        //     press and hold to clear the text)
         cwStrip = new LinearLayout(this);
-        cwStrip.setOrientation(LinearLayout.HORIZONTAL);
-        cwStrip.setGravity(Gravity.CENTER_VERTICAL);
+        cwStrip.setOrientation(LinearLayout.VERTICAL);
         cwStrip.setBackgroundColor(BAR);
-        cwStrip.setPadding(dp(16), dp(6), dp(16), dp(6));
-        cwWpm = text("CW", 18, AMBER);
-        cwWpm.setTypeface(Typeface.DEFAULT_BOLD);
-        cwWpm.setMinWidth(dp(110));
-        cwStrip.addView(cwWpm, wrap());
-        cwText = text("", 24, TEXT);
-        cwText.setTypeface(Typeface.MONOSPACE);
-        cwText.setSingleLine(true);
-        cwText.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        cwText.setGravity(Gravity.END);
-        cwStrip.addView(cwText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        cwStrip.setOnClickListener(v -> {
-            engine.cw.clear();
-            cwText.setText("");
-        });
+        cwStrip.setPadding(dp(16), dp(4), dp(16), dp(4));
+        cwIdle = text("CW decoder: listening near the dial...", 18, Color.rgb(150, 160, 175));
+        cwIdle.setPadding(0, dp(6), 0, dp(6));
+        cwStrip.addView(cwIdle, wrap());
+        View.OnLongClickListener clear = v -> {
+            engine.cw.clearText();
+            for (TextView t : cwLine) t.setText("");
+            return true;
+        };
+        cwIdle.setOnLongClickListener(clear);
+        for (int i = 0; i < CW_LINES; i++) {
+            final int row = i;
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, dp(3), 0, dp(3));
+            cwFreq[i] = text("", 18, TEXT);
+            cwFreq[i].setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            r.addView(cwFreq[i], wrap());
+            cwCall[i] = text("", 19, GREEN);
+            cwCall[i].setTypeface(Typeface.DEFAULT_BOLD);
+            cwCall[i].setMinWidth(dp(130));
+            cwCall[i].setPadding(dp(14), 0, dp(6), 0);
+            r.addView(cwCall[i], wrap());
+            cwSpeed[i] = text("", 15, Color.rgb(150, 160, 175));
+            cwSpeed[i].setMinWidth(dp(70));
+            r.addView(cwSpeed[i], wrap());
+            cwLine[i] = text("", 22, TEXT);
+            cwLine[i].setTypeface(Typeface.MONOSPACE);
+            cwLine[i].setSingleLine(true);
+            cwLine[i].setEllipsize(android.text.TextUtils.TruncateAt.START);
+            cwLine[i].setGravity(Gravity.END);
+            r.addView(cwLine[i], new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            r.setOnClickListener(v -> {
+                if (cwRowHz[row] > 0) ctl.tune(Math.round(cwRowHz[row] / 10.0) * 10);
+            });
+            r.setOnLongClickListener(clear);
+            cwRow[i] = r;
+            cwStrip.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         root.addView(cwStrip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -672,12 +703,7 @@ public class MainActivity extends Activity {
         cwBtn.setText(set.cwDecode ? "CW decode: On" : "CW decode: Off");
         cwBtn.setBackground(rounded(set.cwDecode ? BTN_ON : BTN));
         cwStrip.setVisibility(set.cwDecode ? View.VISIBLE : View.GONE);
-        if (set.cwDecode) {
-            CwDecoder d = engine.cw;
-            cwWpm.setText(!d.locked ? "CW  -" : d.wpm > 0 ? "CW " + d.wpm + " WPM" : "CW  ...");
-            String t = d.text;
-            if (!t.contentEquals(cwText.getText())) cwText.setText(t);
-        }
+        if (set.cwDecode) updateCwLines();
 
         String st;
         int col;
@@ -703,6 +729,41 @@ public class MainActivity extends Activity {
         int cur = bandOf(hz);
         for (int i = 0; i < bandBtns.length; i++) {
             bandBtns[i].setBackground(rounded(i == cur ? BTN_ON : BTN));
+        }
+    }
+
+    /** Fills the decoder lines: the signals nearest the dial, in frequency order. */
+    private void updateCwLines() {
+        java.util.List<CwSkimmer.Channel> show = new java.util.ArrayList<>();
+        long dial = radio.dialHz;
+        for (CwSkimmer.Channel c : engine.cw.ch) {
+            if (c.showable()) show.add(c);
+        }
+        show.sort((a, b) -> Long.compare(Math.abs(a.absHz - dial), Math.abs(b.absHz - dial)));
+        if (show.size() > CW_LINES) show = show.subList(0, CW_LINES);
+        show.sort((a, b) -> Long.compare(a.absHz, b.absHz));
+        java.util.List<SpotFetcher.Spot> spots = spotFetcher.spots();
+        cwIdle.setVisibility(show.isEmpty() ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < CW_LINES; i++) {
+            if (i >= show.size()) {
+                cwRow[i].setVisibility(View.GONE);
+                cwRowHz[i] = 0;
+                continue;
+            }
+            CwSkimmer.Channel c = show.get(i);
+            long hz = c.absHz;
+            cwRowHz[i] = hz;
+            cwRow[i].setVisibility(View.VISIBLE);
+            cwFreq[i].setText(String.format(java.util.Locale.US, "%d.%03d.%03d",
+                    hz / 1_000_000, (hz / 1000) % 1000, (hz % 1000) / 10 * 10));
+            cwFreq[i].setTextColor(Math.abs(hz - dial) <= 150 ? AMBER : TEXT);
+            String text = c.dec.text;
+            CallGuess.Guess g = CallGuess.guess(text, spots, hz);
+            cwCall[i].setText(g == null ? "" : g.sure ? g.call : g.call + "?");
+            cwCall[i].setTextColor(g != null && g.sure ? GREEN : AMBER);
+            int w = c.dec.wpm;
+            cwSpeed[i].setText(w > 0 ? w + " wpm" : "");
+            if (!text.contentEquals(cwLine[i].getText())) cwLine[i].setText(text);
         }
     }
 

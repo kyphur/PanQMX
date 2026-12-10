@@ -50,8 +50,8 @@ final class OverlayView extends View {
     private final Paint planMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint markBox = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cwMark = new Paint(Paint.ANTI_ALIAS_FLAG);
-    /** Set by the activity; marks the signal the Morse decoder is listening to. */
-    CwDecoder cw;
+    /** Set by the activity; marks the signals the Morse decoders are listening to. */
+    CwSkimmer cw;
 
     private float downX, lastX;
     private boolean dragging;
@@ -231,35 +231,36 @@ final class OverlayView extends View {
         }
     }
 
-    /** Amber diamond (and a short line) on the signal the decoder is locked to. */
+    /** Amber diamond (and a short line) on each signal being decoded. */
     private void drawCwMark(Canvas c, ViewGeom.Layout lay, double lo, double hi, long iqCentre,
                             ViewGeom.Geo3D g) {
-        CwDecoder d = cw;
-        if (d == null || !set.cwDecode || !d.locked) return;
-        double rel = d.targetRel;
-        if (Double.isNaN(rel)) return;
-        double f = iqCentre + rel;
-        if (f < lo || f > hi) return;
-        float x, y;
-        if (lay.strip != null) {
-            x = xOf(lay.strip, f, lo, hi);
-            y = lay.strip.bottom - 7 * dens;
-            if (lay.spec != null) c.drawLine(x, lay.spec.top, x, lay.spec.top + 24 * dens, cwMark);
-        } else if (lay.plot3d != null && g != null) {
-            float[] q = g.project(lay.plot3d, fx(f, lo, hi), 0, 0);
-            x = q[0];
-            y = q[1] - 10 * dens;
-        } else {
-            return;
+        CwSkimmer sk = cw;
+        if (sk == null || !set.cwDecode) return;
+        for (CwSkimmer.Channel ch : sk.ch) {
+            if (!ch.showable()) continue;
+            double f = ch.absHz;
+            if (f < lo || f > hi) continue;
+            float x, y;
+            if (lay.strip != null) {
+                x = xOf(lay.strip, f, lo, hi);
+                y = lay.strip.bottom - 7 * dens;
+                if (lay.spec != null) c.drawLine(x, lay.spec.top, x, lay.spec.top + 24 * dens, cwMark);
+            } else if (lay.plot3d != null && g != null) {
+                float[] q = g.project(lay.plot3d, fx(f, lo, hi), 0, 0);
+                x = q[0];
+                y = q[1] - 10 * dens;
+            } else {
+                return;
+            }
+            float s = 7 * dens;
+            Path p = new Path();
+            p.moveTo(x, y - s);
+            p.lineTo(x + s, y);
+            p.lineTo(x, y + s);
+            p.lineTo(x - s, y);
+            p.close();
+            c.drawPath(p, cwMark);
         }
-        float s = 7 * dens;
-        Path p = new Path();
-        p.moveTo(x, y - s);
-        p.lineTo(x + s, y);
-        p.lineTo(x, y + s);
-        p.lineTo(x - s, y);
-        p.close();
-        c.drawPath(p, cwMark);
     }
 
     // ------------------------------------------------------------------ band plan

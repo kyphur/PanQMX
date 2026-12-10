@@ -33,8 +33,8 @@ final class SpectrumEngine {
 
     private final Settings set;
     private final RadioState radio;
-    /** Morse decoder fed from the same cleaned-up I/Q stream (when switched on). */
-    final CwDecoder cw = new CwDecoder();
+    /** Morse decoders fed from the same cleaned-up I/Q stream (when switched on). */
+    final CwSkimmer cw = new CwSkimmer();
     private volatile Source source;
     private volatile boolean running;
     private Thread thread;
@@ -120,7 +120,6 @@ final class SpectrumEngine {
         Source current = null;
         float[] peak = new float[N];
         long peakCentre = Long.MIN_VALUE;
-        long cwDial = Long.MIN_VALUE;
 
         while (running) {
             Source want = source;
@@ -154,11 +153,6 @@ final class SpectrumEngine {
             radio.looksMono = mono;
             boolean bal = set.iqBalance && !mono;
             boolean cwOn = set.cwDecode;
-            long cwKey = radio.dialHz - set.dialRel(radio.mode);   // I/Q centre: moves with dial or mode
-            if (cwOn && cwKey != cwDial) {
-                cwDial = cwKey;
-                cw.retune();
-            }
             double p = eIQ / eII;
             double varQ = eQQ - eIQ * eIQ / eII;
             double g = varQ > 1e-24 ? Math.sqrt(eII / varQ) : 1;
@@ -214,7 +208,10 @@ final class SpectrumEngine {
             float base = (float) (floor - 6 + set.floorOffsetDb);
             float range = Math.max(10, set.contrastDb);
 
-            if (cwOn) cw.track(findCwPeak(db, set.dialRel(radio.mode), floor));
+            if (cwOn) {
+                int rel = set.dialRel(radio.mode);
+                cw.frame(db, floor, radio.dialHz - rel, rel);
+            }
 
             byte[] lv = new byte[N];
             toLevels(db, base, range, lv);
@@ -267,26 +264,6 @@ final class SpectrumEngine {
             int b = (int) (v * 255);
             out[k] = (byte) (b < 0 ? 0 : Math.min(b, 255));
         }
-    }
-
-    /**
-     * Strongest signal within 400 Hz of the dial (which sits {@code dialRel} Hz
-     * above the I/Q centre), in Hz relative to the I/Q centre; NaN if nothing
-     * stands at least 8 dB above the noise floor.
-     */
-    private static double findCwPeak(float[] db, int dialRel, double floor) {
-        double binHz = (double) FS / N;
-        int c = N / 2 + (int) Math.round(dialRel / binHz);
-        int span = (int) Math.ceil(400 / binHz);
-        int best = -1;
-        for (int k = Math.max(1, c - span); k <= Math.min(N - 2, c + span); k++) {
-            if (best < 0 || db[k] > db[best]) best = k;
-        }
-        if (best < 0 || db[best] < floor + 8) return Double.NaN;
-        double y0 = db[best - 1], y1 = db[best], y2 = db[best + 1];
-        double den = y0 - 2 * y1 + y2;
-        double frac = den < 0 ? 0.5 * (y0 - y2) / den : 0;
-        return (best + Math.max(-0.5, Math.min(0.5, frac)) - N / 2) * binHz;
     }
 
     /** Replaces the QMX's fixed internal spurs with the level around them. */

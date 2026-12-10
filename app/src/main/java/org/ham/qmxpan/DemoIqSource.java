@@ -31,7 +31,9 @@ final class DemoIqSource implements SpectrumEngine.Source {
         this.radio = radio;
         this.set = set;
         emitters.add(steady(80000, 0.010));
-        emitters.add(morse(70000, 0.08, 20, "CQ CQ TEST TEST K    "));
+        emitters.add(morse(70000, 0.08, 20, "CQ CQ DE W1AW W1AW K    "));
+        emitters.add(morse(70420, 0.015, 16, "CQ POTA DE K1ABC K1ABC K     "));
+        emitters.add(morse(69650, 0.03, 28, "W1AW DE VE3XYZ TU 5NN ON K    "));
         emitters.add(morse(65200, 0.006, 15, "TEST DE QMX QMX K      "));
         emitters.add(morse(71350, 0.02, 25, "TU 5NN    "));
         int[] ft8 = {600, 900, 1250, 1500, 1800, 2200, 2450};

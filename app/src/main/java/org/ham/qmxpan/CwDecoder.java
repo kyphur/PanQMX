@@ -52,44 +52,36 @@ final class CwDecoder {
     private int markCount, markIdx;
     private boolean speedOk;   // true once the dot/dash clusters have been seen
 
-    // tracking
-    private double pendingHz = Double.NaN;
-    private int pendingCount;
 
     // ------------------------------------------------------------------ tracking
 
-    /** Forget the current signal (after the dial moves). */
-    void retune() {
-        if (!Double.isNaN(targetRel)) newSignal();
-        targetRel = Double.NaN;
-        locked = false;
-        pendingHz = Double.NaN;
-        pendingCount = 0;
+    /** Starts decoding a new signal at {@code hz} (relative to the I/Q centre). */
+    void lockTo(double hz) {
+        newSignal();
+        out.setLength(0);
+        text = "";
+        wpm = 0;
+        setTarget(hz);
     }
 
-    /** Called once per FFT frame with the strongest nearby peak (Hz rel. I/Q centre) or NaN. */
-    void track(double candHz) {
-        if (Double.isNaN(candHz)) return;
-        if (Double.isNaN(targetRel)) {
-            setTarget(candHz);
-            return;
-        }
-        if (Math.abs(candHz - targetRel) <= 40) {
-            setTarget(targetRel + (candHz - targetRel) * 0.1);
-            pendingCount = 0;
-            return;
-        }
-        // a different signal: switch only if it stays put for a while
-        if (!Double.isNaN(pendingHz) && Math.abs(candHz - pendingHz) < 25) {
-            if (++pendingCount >= 12) {
-                newSignal();
-                setTarget(candHz);
-                pendingCount = 0;
-            }
-        } else {
-            pendingHz = candHz;
-            pendingCount = 1;
-        }
+    /** Follows small drifts of the same signal. */
+    void nudge(double hz) {
+        setTarget(targetRel + (hz - targetRel) * 0.1);
+    }
+
+    /** The I/Q centre moved by {@code d} Hz (dial or mode change): same signal, new offset. */
+    void shift(double d) {
+        if (locked) setTarget(targetRel - d);
+    }
+
+    /** True while the key is down (signal present). */
+    boolean keyDown() {
+        return locked && state;
+    }
+
+    void release() {
+        locked = false;
+        targetRel = Double.NaN;
     }
 
     private void setTarget(double hz) {
@@ -101,12 +93,14 @@ final class CwDecoder {
     }
 
     private void newSignal() {
-        flushChar();
-        if (out.length() > 0 && out.charAt(out.length() - 1) != ' ') emit(' ');
-        peak = noise;
+        symbol.setLength(0);
+        charPending = false;
+        peak = 0;
+        noise = 0;
         warm = 0;
         markCount = 0;
         speedOk = false;
+        dot = 60;
         state = false;
         run = 0;
         pend = 0;
