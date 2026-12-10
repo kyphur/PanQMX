@@ -69,7 +69,10 @@ public class MainActivity extends Activity {
     private AudioManager am;
     private GLSurfaceView gl;
     private OverlayView overlay;
-    private TextView freqText, modeText, statusText;
+    private TextView modeText, statusText, digitLabel;
+    private FreqDisplay freqView;
+    private View digitPanel;
+    private Button[] digitBtns;
     private Button viewBtn, spanBtn, settingsBtn;
     private Button[] bandBtns;
     private View settingsPanel;
@@ -253,9 +256,17 @@ public class MainActivity extends Activity {
         top.setBackgroundColor(BAR);
         top.setPadding(dp(16), dp(6), dp(12), dp(6));
 
-        freqText = text("14.074.000", 40, TEXT);
-        freqText.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        top.addView(freqText);
+        freqView = new FreqDisplay(this, TEXT, BTN_ON);
+        freqView.setOnDigit(place -> {
+            if (freqView.getSelected() == place && digitPanel.getVisibility() == View.VISIBLE) {
+                closeDigitPanel();
+            } else {
+                freqView.setSelected(place);
+                digitPanel.setVisibility(View.VISIBLE);
+                updateTopBar();
+            }
+        });
+        top.addView(freqView);
         modeText = text("USB", 22, TEXT);
         modeText.setTypeface(Typeface.DEFAULT_BOLD);
         modeText.setPadding(dp(12), dp(2), dp(12), dp(2));
@@ -316,6 +327,14 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(dp(400), ViewGroup.LayoutParams.MATCH_PARENT);
         pp.gravity = Gravity.END;
         area.addView(settingsPanel, pp);
+        digitPanel = buildDigitPanel();
+        digitPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams dp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        dp.gravity = Gravity.TOP | Gravity.START;
+        dp.leftMargin = dp(8);
+        dp.topMargin = dp(8);
+        area.addView(digitPanel, dp);
         root.addView(area, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // --- band bar
@@ -358,6 +377,71 @@ public class MainActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         arrangeTopBar();
+    }
+
+    /** Panel for the digit picked in the frequency readout: label, up/down, close, then 0-9. */
+    private View buildDigitPanel() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(12), dp(8), dp(8), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.argb(245, 21, 26, 33));
+        bg.setStroke(dp(1), Color.rgb(60, 72, 90));
+        bg.setCornerRadius(dp(10));
+        box.setBackground(bg);
+        box.setClickable(true);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        digitLabel = text("", 18, TEXT);
+        LinearLayout.LayoutParams lp = wrap();
+        lp.rightMargin = dp(16);
+        top.addView(digitLabel, lp);
+        top.addView(button("▲  up", v -> stepDigit(+1)));
+        top.addView(button("▼  down", v -> stepDigit(-1)));
+        top.addView(button("Close", v -> closeDigitPanel()));
+        box.addView(top);
+
+        LinearLayout digits = new LinearLayout(this);
+        digits.setOrientation(LinearLayout.HORIZONTAL);
+        digitBtns = new Button[10];
+        for (int d = 0; d < 10; d++) {
+            final int digit = d;
+            Button b = button(String.valueOf(d), v -> setDigit(digit));
+            b.setTextSize(22);
+            b.setMinWidth(dp(56));
+            b.setMinimumWidth(dp(56));
+            b.setPadding(dp(4), dp(6), dp(4), dp(6));
+            ((LinearLayout.LayoutParams) b.getLayoutParams()).rightMargin = dp(6);
+            digitBtns[d] = b;
+            digits.addView(b);
+        }
+        LinearLayout.LayoutParams dl = wrap();
+        dl.topMargin = dp(8);
+        box.addView(digits, dl);
+        return box;
+    }
+
+    private void setDigit(int digit) {
+        long place = freqView.getSelected();
+        if (place == 0) return;
+        long hz = radio.dialHz;
+        int cur = (int) ((hz / place) % 10);
+        ctl.tune(hz + (digit - cur) * place);
+        updateTopBar();
+    }
+
+    private void stepDigit(int dir) {
+        long place = freqView.getSelected();
+        if (place == 0) return;
+        ctl.tune(radio.dialHz + dir * place);
+        updateTopBar();
+    }
+
+    private void closeDigitPanel() {
+        digitPanel.setVisibility(View.GONE);
+        freqView.setSelected(0);
     }
 
     private View buildSettings() {
@@ -499,7 +583,13 @@ public class MainActivity extends Activity {
 
     private void updateTopBar() {
         long hz = radio.dialHz;
-        freqText.setText(String.format(Locale.US, "%d.%03d.%03d", hz / 1_000_000, (hz / 1000) % 1000, hz % 1000));
+        freqView.setHz(hz);
+        long place = freqView.getSelected();
+        if (place != 0 && digitPanel.getVisibility() == View.VISIBLE) {
+            int digit = (int) ((hz / place) % 10);
+            digitLabel.setText("Set the " + FreqDisplay.placeName(place) + " digit:");
+            for (int d = 0; d < 10; d++) digitBtns[d].setBackground(rounded(d == digit ? BTN_ON : BTN));
+        }
         modeText.setText(RadioState.modeName(radio.mode) + (radio.demo ? "" : "  VFO " + (radio.vfo == 1 ? "B" : "A")));
         viewBtn.setText("View: " + Settings.VIEW_NAMES[set.viewMode]);
         spanBtn.setText("Span " + Settings.SPANS[set.spanIdx] / 1000 + " kHz");
