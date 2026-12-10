@@ -8,6 +8,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 
@@ -53,6 +54,9 @@ final class OverlayView extends View {
     private boolean dragging;
     private double dragAccHz;
     private long lastDragSend;
+    private boolean pinched;
+    private float pinchAcc = 1f;
+    private final ScaleGestureDetector pinch;
 
     OverlayView(Context c, Settings set, RadioState radio, PanRenderer renderer, RadioController ctl,
                 SpotFetcher spots) {
@@ -64,6 +68,28 @@ final class OverlayView extends View {
         this.spots = spots;
         dens = c.getResources().getDisplayMetrics().density;
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
+        pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScaleBegin(ScaleGestureDetector d) {
+                pinched = true;
+                pinchAcc = 1f;
+                return true;
+            }
+
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                pinchAcc *= d.getScaleFactor();
+                if (pinchAcc > 1.35f && set.spanIdx < Settings.SPANS.length - 1) {
+                    set.spanIdx++;
+                    pinchAcc = 1f;
+                } else if (pinchAcc < 0.74f && set.spanIdx > 0) {
+                    set.spanIdx--;
+                    pinchAcc = 1f;
+                }
+                invalidate();
+                return true;
+            }
+        });
 
         grid.setColor(Color.argb(70, 150, 170, 200));
         grid.setStrokeWidth(dens);
@@ -403,6 +429,13 @@ final class OverlayView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        pinch.onTouchEvent(e);
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) pinched = false;
+        if (pinched || e.getPointerCount() > 1) {
+            dragging = false;
+            dragAccHz = 0;
+            return true;
+        }
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = e.getX();

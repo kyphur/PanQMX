@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spectrum peaks over a waterfall, inside the adaptive-icon safe zone (centre 66 of 108). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- waterfall bars -->
+    <path android:fillColor="#0D47A1" android:pathData="M24,62h60v20h-60z" />
+    <path android:fillColor="#26C6A6" android:pathData="M40,62h4v20h-4z" />
+    <path android:fillColor="#FFD54F" android:pathData="M55,62h3v20h-3z" />
+    <path android:fillColor="#4FC3F7" android:pathData="M66,62h2v20h-2z" />
+    <!-- spectrum trace -->
+    <path android:strokeColor="#E3F2FD" android:strokeWidth="3" android:strokeLineJoin="round"
+        android:pathData="M24,58 L34,56 L38,54 L42,34 L46,54 L50,55 L54,26 L58,22 L62,53 L66,46 L70,55 L84,57" />
+    <!-- dial marker -->
+    <path android:fillColor="#FF5252" android:pathData="M55.5,20h2v62h-2z" />
+</vector>
