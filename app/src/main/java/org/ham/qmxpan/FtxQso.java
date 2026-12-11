@@ -1,5 +1,7 @@
 package org.ham.qmxpan;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -8,9 +10,15 @@ import java.util.Locale;
  * second = :15/:45 for FT8). Runs on the UI thread; the radio controller does
  * the actual keying.
  *
+ * Auto-sequencing (Settings.ftxAutoSeq): after each of the other station's
+ * slots the next message is picked from what they sent, as in WSJT-X:
+ * CQ -> caller's grid -> report -> R+report -> RR73 -> 73. The QSO is logged
+ * (ADIF) when RR73 or 73 is sent or received, and transmit switches off once
+ * it is over.
+ *
  * Safety: nothing is sent unless "Allow transmit" is on in Settings AND the
  * TX button is on; transmission stops by itself after {@link #MAX_REPEATS}
- * tries without the message being changed.
+ * tries of the same message.
  */
 final class FtxQso {
     static final int MAX_REPEATS = 8;
@@ -22,8 +30,11 @@ final class FtxQso {
     private final Settings set;
     private final RadioState radio;
     private final RadioController ctl;
+    private final AdifLog log;
 
     String partner = "";
+    String theirGrid = "";
+    String rcvd = "";          // report they sent us, e.g. "-07"
     int report = -10;          // what we heard them at (dB)
     int selected = 0;          // index into NAMES
     int txHz = 1500;
@@ -31,12 +42,19 @@ final class FtxQso {
     boolean enabled;
     int repeats;
     String note = "";          // message for the UI
-    private long lastSlot = -1;
+    private long qsoStartMs;
+    private boolean logged;
+    private long queuedSlot = -1;
+    private String queuedText = "";
+    /** RR73 or 73 has gone out: wait one of their slots before deciding we are done. */
+    private boolean awaitingEnd;
+    private long finalSlot = -1;
 
-    FtxQso(Settings set, RadioState radio, RadioController ctl) {
+    FtxQso(Settings set, RadioState radio, RadioController ctl, AdifLog log) {
         this.set = set;
         this.radio = radio;
         this.ctl = ctl;
+        this.log = log;
     }
 
     String myCall() {
@@ -48,7 +66,7 @@ final class FtxQso {
         return g.length() >= 4 ? g.substring(0, 4) : g;
     }
 
-    private String rpt(int db) {
+    private static String rpt(int db) {
         db = Math.max(-30, Math.min(49, db));
         return String.format(Locale.US, "%s%02d", db < 0 ? "-" : "+", Math.abs(db));
     }
@@ -68,16 +86,20 @@ final class FtxQso {
         }
     }
 
+    /** The operator picked a message button. */
     void select(int i) {
         if (i != selected) repeats = 0;
         selected = i;
+        awaitingEnd = false;
     }
 
     /** Turns transmitting on or off (off also stops a transmission in progress). */
     void setEnabled(boolean on) {
         enabled = on;
         repeats = 0;
-        lastSlot = -1;
+        queuedSlot = -1;
+        queuedText = "";
+        awaitingEnd = false;
         note = "";
         if (!on) ctl.halt();
     }
@@ -99,12 +121,32 @@ final class FtxQso {
         } else {
             return "";
         }
-        c = c.replace("<", "").replace(">", "");
+        c = strip(c);
         return looksLikeCall(c) ? c : "";
     }
 
     private static boolean looksLikeCall(String t) {
         return t.matches("[A-Z0-9/<>.]{3,13}") && t.matches(".*\\d.*") && t.matches(".*[A-Z].*");
+    }
+
+    private static String strip(String c) {
+        return c.replace("<", "").replace(">", "");
+    }
+
+    private static boolean isGrid(String x) {
+        return x.matches("[A-R]{2}\\d{2}") && !x.equals("RR73");
+    }
+
+    /** A (possibly new) QSO with {@code call}; d is the message that started it. */
+    private void startQso(String call, FtxDecoder.Decode d) {
+        if (!call.equals(partner) || selected == 0 || logged) {
+            theirGrid = "";
+            rcvd = "";
+            logged = false;
+            qsoStartMs = System.currentTimeMillis();
+        }
+        partner = call;
+        report = d.snr;
     }
 
     /**
@@ -113,47 +155,144 @@ final class FtxQso {
      * the right next message. Returns false if there was nothing to answer.
      */
     boolean answer(FtxDecoder.Decode d) {
+        return react(d, true);
+    }
+
+    /**
+     * Works out the reply to one message. Manual (a tapped line): anything goes, as in
+     * WSJT-X. Automatic: only messages to us - from anyone while we call CQ, otherwise
+     * only from the station we are working.
+     */
+    private boolean react(FtxDecoder.Decode d, boolean manual) {
         String[] t = d.text.trim().toUpperCase(Locale.US).split("\\s+");
         if (t.length < 2) return false;
         String me = myCall();
         String other;
         int next;
         if (t[0].equals("CQ")) {
+            if (!manual) return false;
             int k = 1;
             if (t.length > 2 && !looksLikeCall(t[1])) k = 2;   // CQ DX / CQ POTA ...
-            other = t[k];
+            if (k >= t.length) return false;
+            other = strip(t[k]);
+            if (!looksLikeCall(other) || other.equals(me)) return false;
+            startQso(other, d);
+            String last = t[t.length - 1];
+            if (t.length > k + 1 && isGrid(last)) theirGrid = last;
             next = 1;
-        } else if (!me.isEmpty() && t[0].equals(me) && t.length >= 2) {
-            other = t[1];
+        } else if (!me.isEmpty() && t[0].equals(me)) {
+            other = strip(t[1]);
+            if (!looksLikeCall(other) || other.equals(me)) return false;
             String x = t.length > 2 ? t[2] : "";
-            if (x.matches("[A-R]{2}\\d{2}")) next = 2;                 // they answered my CQ
-            else if (x.matches("[+-]\\d{2}")) next = 3;                // they sent my report
-            else if (x.matches("R[+-]\\d{2}")) next = 4;               // R + report
-            else if (x.equals("RRR") || x.equals("RR73")) next = 5;    // done, send 73
-            else if (x.equals("73")) {
-                partner = other;
-                note = "QSO with " + other + " complete";
-                setEnabled(false);
+            boolean opening = isGrid(x) || x.isEmpty() || x.matches("[+-]\\d{2}");
+            if (!manual) {
+                boolean cq = selected == 0;
+                if (cq && !opening) return false;          // a stray end-of-QSO message
+                if (!cq && !other.equals(partner)) return false;
+            }
+            if (!other.equals(partner) || selected == 0) startQso(other, d);
+            if (isGrid(x)) {                                  // they answered my CQ
+                theirGrid = x;
+                next = 2;
+            } else if (x.matches("[+-]\\d{2}")) {             // they sent my report
+                rcvd = x;
+                next = 3;
+            } else if (x.matches("R[+-]\\d{2}")) {            // R + report
+                rcvd = x.substring(1);
+                next = 4;
+            } else if (x.equals("RRR") || x.equals("RR73")) { // done: send 73
+                next = 5;
+            } else if (x.equals("73")) {
+                finish();
                 return true;
-            } else next = 1;
+            } else {
+                next = 2;                                     // a bare call: send a report
+            }
         } else {
-            other = t.length >= 2 ? t[1] : t[0];   // tail-end the sender
+            if (!manual) return false;
+            other = strip(t[1]);                              // tail-end the sender
+            if (!looksLikeCall(other) || other.equals(me)) return false;
+            startQso(other, d);
             next = 1;
         }
-        other = other.replace("<", "").replace(">", "");
-        if (!looksLikeCall(other)) return false;
-        partner = other;
-        report = d.snr;
-        txHz = Math.max(200, Math.min(2900, txHz));
         long slotLen = d.ft4 ? 7500 : 15000;
         parity = (int) (1 - (d.slotMs / slotLen) % 2);
-        select(next);
-        repeats = 0;
+        if (next != selected || manual) repeats = 0;
+        selected = next;
+        awaitingEnd = false;
         note = "";
         return true;
     }
 
-    /** Called every 100 ms: queues the next transmission a moment before its slot. */
+    /**
+     * Called (UI thread) after each decoding pass of a slot, with the messages new in it.
+     * Does nothing unless auto-sequencing and TX are on.
+     */
+    void onSlot(long slotMs, boolean ft4, List<FtxDecoder.Decode> fresh, boolean early) {
+        if (!set.ftxAutoSeq || !enabled) return;
+        String me = myCall();
+        if (me.isEmpty()) return;
+        long slotLen = ft4 ? 7500 : 15000;
+        if ((slotMs / slotLen) % 2 == parity) return;   // our own slot (we may hear ourselves)
+        List<FtxDecoder.Decode> mine = new ArrayList<>();
+        for (FtxDecoder.Decode d : fresh) {
+            if ((d.text.trim().toUpperCase(Locale.US) + " ").startsWith(me + " ")) mine.add(d);
+        }
+        mine.sort((a, b) -> Integer.compare(b.snr, a.snr));   // strongest caller first
+        for (FtxDecoder.Decode d : mine) {
+            String[] t = d.text.trim().toUpperCase(Locale.US).split("\\s+");
+            if (t.length < 2) continue;
+            String x = t.length > 2 ? t[2] : "";
+            if (awaitingEnd) {
+                if (!strip(t[1]).equals(partner)) continue;
+                if (x.equals("73") || x.equals("RR73") || x.equals("RRR")) {
+                    finish();
+                    return;
+                }
+                if (selected == 4 && x.matches("R[+-]\\d{2}")) {   // they did not get our RR73
+                    awaitingEnd = false;
+                    note = partner + " repeated - sending RR73 again";
+                }
+                continue;
+            }
+            if (react(d, false)) return;
+        }
+        // nothing back after our RR73 / 73: the QSO is over
+        if (awaitingEnd && !early && slotMs >= finalSlot) finish();
+    }
+
+    /** QSO over: log it (once) and stop transmitting. */
+    private void finish() {
+        String who = partner;
+        boolean ok = logQso();
+        setEnabled(false);
+        note = "QSO with " + who + " complete" + (ok ? " - logged (" + log.count() + " in log)" : "");
+    }
+
+    /** Logs the QSO if it has not been logged yet. Returns true if it is in the log. */
+    private boolean logQso() {
+        if (logged) return true;
+        if (partner.isEmpty()) return false;
+        AdifLog.Qso q = new AdifLog.Qso();
+        q.call = partner;
+        q.grid = theirGrid;
+        q.rstSent = rpt(report);
+        q.rstRcvd = rcvd;
+        q.myCall = myCall();
+        q.myGrid = myGrid();
+        q.freqHz = radio.dialHz + txHz;
+        q.ft4 = FtxDecoder.isFt4Dial(radio.dialHz);
+        q.offMs = System.currentTimeMillis();
+        q.onMs = qsoStartMs > 0 ? qsoStartMs : q.offMs;
+        logged = log.add(q);
+        return logged;
+    }
+
+    /**
+     * Called every 100 ms: queues the next transmission from 1 s before its slot, and
+     * re-queues it (up to 0.15 s after the slot starts, before the radio thread takes
+     * it) if a decode changed the message.
+     */
     void tick() {
         if (!enabled) return;
         if (!set.allowTx) {
@@ -171,12 +310,15 @@ final class FtxQso {
         boolean ft4 = FtxDecoder.isFt4Dial(radio.dialHz);
         long slotLen = ft4 ? 7500 : 15000;
         long now = System.currentTimeMillis();
-        long next = (now / slotLen + 1) * slotLen;
-        if ((next / slotLen) % 2 != parity) return;
-        if (next - now > 1000 || next == lastSlot) return;
-        if (repeats >= MAX_REPEATS) {
+        long target = (now + 1000) / slotLen * slotLen;   // the slot boundary coming up (or just past)
+        if (now < target - 1000 || now > target + 150) return;
+        if ((target / slotLen) % 2 != parity) return;
+        if (awaitingEnd && target != queuedSlot) return;   // waiting to hear if they got our RR73/73
+        if (target == queuedSlot && text.equals(queuedText)) return;
+        boolean first = target != queuedSlot;
+        if (first && repeats >= MAX_REPEATS) {
             setEnabled(false);
-            note = "Stopped after " + MAX_REPEATS + " tries (no change)";
+            note = "Stopped after " + MAX_REPEATS + " tries (no reply)";
             return;
         }
         byte[] tones = FtxDecoder.encode(text, ft4);
@@ -185,8 +327,16 @@ final class FtxQso {
             note = "Cannot encode \"" + text + "\"";
             return;
         }
-        lastSlot = next;
-        repeats++;
-        ctl.transmit(new RadioController.TxJob(tones, ft4, txHz, next + 500, text));
+        if (first || repeats == 0) repeats++;
+        queuedSlot = target;
+        queuedText = text;
+        if (selected == 4 || selected == 5) {   // RR73 / 73: the QSO is complete - log it now
+            awaitingEnd = set.ftxAutoSeq;
+            finalSlot = target + slotLen;
+            if (logQso()) note = "Logged " + partner + " (" + log.count() + " in log)";
+        } else {
+            awaitingEnd = false;
+        }
+        ctl.transmit(new RadioController.TxJob(tones, ft4, txHz, target + 500, text));
     }
 }

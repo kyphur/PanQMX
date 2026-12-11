@@ -208,6 +208,7 @@ final class RadioController {
                     haltTx = false;
                     radio.transmitting = true;
                     Log.i(TAG, "DEMO TX (nothing sent): " + tx.text);
+                    if (tx.symbolSec > 0.1) DemoIqSource.heardTx(tx.text, tx.startWallMs);
                     long end = tx.startWallMs + Math.round(tx.tones.length * tx.symbolSec * 1000);
                     while (running && !haltTx && System.currentTimeMillis() < end) sleep(20);
                     radio.transmitting = false;

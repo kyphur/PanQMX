@@ -40,6 +40,8 @@ final class Settings {
     volatile String myCall = "N4IEE", myGrid = "EM64";
     /** Keep FT8/FT4 DT near zero by adjusting the timing after each slot. */
     volatile boolean ftxAutoTime = true;
+    /** FT8/FT4: step through the QSO messages automatically, WSJT-X style. */
+    volatile boolean ftxAutoSeq = true;
     /** Timing correction in ms (audio is this much older than its time stamp). */
     volatile int ftxTimeCorrMs = 0;
     /** Turn the QMX's IQ mode on when the app connects, and off when it closes (for WSJT-X). */
@@ -56,6 +58,7 @@ final class Settings {
         myCall = p.getString("myCall", myCall);
         myGrid = p.getString("myGrid", myGrid);
         ftxAutoTime = p.getBoolean("ftxAutoTime", ftxAutoTime);
+        ftxAutoSeq = p.getBoolean("ftxAutoSeq", ftxAutoSeq);
         ftxTimeCorrMs = p.getInt("ftxTimeCorrMs", ftxTimeCorrMs);
         autoIqOn = p.getBoolean("autoIqOn", autoIqOn);
         autoIqOff = p.getBoolean("autoIqOff", autoIqOff);
@@ -103,6 +106,7 @@ final class Settings {
                 .putString("myCall", myCall)
                 .putString("myGrid", myGrid)
                 .putBoolean("ftxAutoTime", ftxAutoTime)
+                .putBoolean("ftxAutoSeq", ftxAutoSeq)
                 .putInt("ftxTimeCorrMs", ftxTimeCorrMs)
                 .putBoolean("autoIqOn", autoIqOn)
                 .putBoolean("autoIqOff", autoIqOff)

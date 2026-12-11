@@ -45,6 +45,7 @@ final class DemoIqSource implements SpectrumEngine.Source {
             double snrDb = -18 + 20.0 * k / (ft8.length - 1);
             emitters.add(ftx(74000 + ft8Hz[k], Math.sqrt(2.34e-7 * Math.pow(10, snrDb / 10)), ft8[k], false, k % 2));
         }
+        emitters.add(responder(74000 + 2000, Math.sqrt(2.34e-7 * Math.pow(10, -9 / 10.0))));
         String[] ft4 = {"CQ TEST W9XYZ EN52", "W9XYZ K2ABC FN31", "CQ N5DEF EM10"};
         int[] ft4Hz = {700, 1300, 2000};
         for (int k = 0; k < ft4.length; k++) {
@@ -117,6 +118,71 @@ final class DemoIqSource implements SpectrumEngine.Source {
                 if (n % 2 != parity) return 0;
                 double in = tw % slot - 0.5;
                 return in >= 0 && in < tones.length * sym ? a : 0;
+            }
+        };
+    }
+
+    // ---------------------------------------------------------------- a station that answers
+
+    private static final String DEMO_CALL = "K5DMO", DEMO_GRID = "EM12";
+    private static volatile String lastTx = "";
+    private static volatile long lastTxSlot = Long.MIN_VALUE;
+
+    /** The app "transmitted" in demo mode (FT8): the demo station hears it. */
+    static void heardTx(String text, long startWallMs) {
+        lastTx = text.trim().toUpperCase(java.util.Locale.US);
+        lastTxSlot = (startWallMs - 500) / 15000;
+    }
+
+    /** What the demo station sends in FT8 slot n: a reply to us, a CQ, or nothing (null). */
+    private String demoReply(long n) {
+        String me = set.myCall.trim().toUpperCase(java.util.Locale.US);
+        if (!me.isEmpty() && lastTxSlot == n - 1) {
+            String[] t = lastTx.split("\\s+");
+            if (t[0].equals("CQ")) return me + " " + DEMO_CALL + " " + DEMO_GRID;
+            if (t[0].equals(DEMO_CALL) && t.length >= 3) {
+                String x = t[2];
+                if (x.matches("[A-R]{2}\\d{2}") && !x.equals("RR73")) return me + " " + DEMO_CALL + " -09";
+                if (x.matches("[+-]\\d{2}")) return me + " " + DEMO_CALL + " R-09";
+                if (x.matches("R[+-]\\d{2}")) return me + " " + DEMO_CALL + " RR73";
+                if (x.equals("RR73")) return me + " " + DEMO_CALL + " 73";
+                return null;
+            }
+        }
+        if (n % 2 == 1 && lastTxSlot < n - 3) return "CQ " + DEMO_CALL + " " + DEMO_GRID;   // idle: CQ
+        return null;
+    }
+
+    private Emitter responder(double f, double a) {
+        final double slot = 15.0, sym = 0.16;
+        return new Emitter() {
+            long cachedN = Long.MIN_VALUE;
+            byte[] tones;
+
+            private byte[] tonesFor(long n) {
+                if (n != cachedN) {
+                    cachedN = n;
+                    String msg = demoReply(n);
+                    tones = msg == null ? null : FtxDecoder.encode(msg, false);
+                }
+                return tones;
+            }
+
+            double freq(double t) {
+                double tw = wall0 + t;
+                byte[] tn = tonesFor((long) Math.floor(tw / slot));
+                double in = tw % slot - 0.5;
+                int idx = (int) Math.floor(in / sym);
+                if (tn == null || idx < 0 || idx >= tn.length) return f;
+                return f + tn[idx] / sym;
+            }
+
+            double amp(double t) {
+                double tw = wall0 + t;
+                byte[] tn = tonesFor((long) Math.floor(tw / slot));
+                if (tn == null) return 0;
+                double in = tw % slot - 0.5;
+                return in >= 0 && in < tn.length * sym ? a : 0;
             }
         };
     }

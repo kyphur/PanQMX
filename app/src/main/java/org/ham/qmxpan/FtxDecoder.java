@@ -39,10 +39,25 @@ final class FtxDecoder {
 
     private static native byte[] encodeNative(String text, boolean ft4);
 
-    /** Tones for a message (demo signals only), or null. */
+    /** Tones for a message, or null. (One native call at a time: the library keeps a callsign table.) */
     static byte[] encode(String text, boolean ft4) {
-        return LIB_OK ? encodeNative(text, ft4) : null;
+        if (!LIB_OK) return null;
+        synchronized (FtxDecoder.class) {
+            return encodeNative(text, ft4);
+        }
     }
+
+    /**
+     * Told about each decoded slot, on the decoder thread. Each slot is decoded twice: an
+     * early pass about half a second before the next slot starts (so a reply can go out
+     * in that slot, as in WSJT-X), then the full pass. The full pass reports only
+     * messages the early one did not find.
+     */
+    interface SlotListener {
+        void onSlot(long slotMs, boolean ft4, List<Decode> fresh, boolean early);
+    }
+
+    volatile SlotListener listener;
 
     /** True if the dial is on an FT4 frequency (else FT8 is assumed). */
     static boolean isFt4Dial(long dialHz) {
@@ -113,6 +128,8 @@ final class FtxDecoder {
     private long nextSlot;         // ms (UTC) of the slot being collected
     private long dialAtSlot;
     private boolean slotFt4;
+    private boolean earlyDone;
+    private final java.util.Set<String> earlyTexts = new java.util.HashSet<>();
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ftx-decode");
@@ -260,6 +277,7 @@ final class FtxDecoder {
             nextSlot = ((long) newest / slotLen + 1) * slotLen;   // the next full slot
             slotFt4 = ft4;
             dialAtSlot = dialHz;
+            earlyDone = false;
             status = (ft4 ? "FT4" : "FT8") + ": waiting for the next time slot";
             return;
         }
@@ -270,20 +288,36 @@ final class FtxDecoder {
         if (dialHz != dialAtSlot) {   // tuned during the slot: this one is spoilt
             nextSlot += slotLen;
             dialAtSlot = dialHz;
+            earlyDone = false;
             return;
         }
         long endMs = nextSlot + slotLen - (ft4 ? 300 : 400);
-        if (newest < endMs) return;
+        // Early pass: the audio must be in hand ~0.45 s before the next slot starts. The
+        // audio runs ftxTimeCorrMs behind the clock, so stop that much earlier - but not
+        // before a signal with DT 0 has ended (FT8 13.14 s, FT4 5.54 s into the slot).
+        int corr = set != null ? Math.max(0, set.ftxTimeCorrMs) : 0;
+        long earlyEnd = nextSlot + Math.max(ft4 ? 5600 : 13200, slotLen - 450 - corr);
+        if (!earlyDone && earlyEnd < endMs && newest >= earlyEnd && newest < endMs) {
+            earlyDone = true;
+            startDecode(earlyEnd, ft4, nextSlot, dialAtSlot, true);
+            return;
+        }
+        if (newest < endMs || busy) return;   // busy: the early pass is still running - wait for it
 
-        long start = Math.round((nextSlot - offsetMs) * RATE / 1000.0);
-        int n = (int) ((endMs - nextSlot) * RATE / 1000);
         final long slot = nextSlot;
         final long dial = dialAtSlot;
         nextSlot += slotLen;
         dialAtSlot = dialHz;
+        earlyDone = false;
+        startDecode(endMs, ft4, slot, dial, false);
+    }
+
+    private void startDecode(long endMs, boolean ft4, long slot, long dial, boolean early) {
+        long start = Math.round((slot - offsetMs) * RATE / 1000.0);
+        int n = (int) ((endMs - slot) * RATE / 1000);
         if (start < 0 || start < written - RING || start + n > written) return;
         if (busy) {
-            Log.w(TAG, "FT8 decoder still busy - skipping a slot");
+            Log.w(TAG, "FT8 decoder still busy - skipping a pass");
             return;
         }
         float[] audio = new float[n];
@@ -291,7 +325,7 @@ final class FtxDecoder {
         busy = true;
         worker.execute(() -> {
             try {
-                runDecode(audio, ft4, slot, dial);
+                runDecode(audio, ft4, slot, dial, early);
             } finally {
                 busy = false;
             }
@@ -315,9 +349,12 @@ final class FtxDecoder {
         Log.i(TAG, "FT timing: median DT " + med + " s -> correction " + set.ftxTimeCorrMs + " ms");
     }
 
-    private void runDecode(float[] audio, boolean ft4, long slot, long dial) {
+    private void runDecode(float[] audio, boolean ft4, long slot, long dial, boolean early) {
         long t0 = System.currentTimeMillis();
-        String[] lines = decodeNative(audio, ft4);
+        String[] lines;
+        synchronized (FtxDecoder.class) {
+            lines = decodeNative(audio, ft4);
+        }
         List<Decode> got = new ArrayList<>();
         for (String l : lines) {
             String[] f = l.split(";", 4);
@@ -331,12 +368,30 @@ final class FtxDecoder {
             }
         }
         got.sort((a, b) -> Integer.compare(a.audioHz, b.audioHz));
-        autoTime(got);
-        synchronized (decodes) {
-            decodes.addAll(got);
-            while (decodes.size() > 400) decodes.poll();
+        List<Decode> fresh = new ArrayList<>();
+        if (early) {
+            earlyTexts.clear();
+            for (Decode d : got) earlyTexts.add(d.text);
+            fresh.addAll(got);
+        } else {
+            for (Decode d : got) if (!earlyTexts.contains(d.text)) fresh.add(d);
+            earlyTexts.clear();
         }
-        version++;
+        if (!fresh.isEmpty()) {
+            synchronized (decodes) {
+                decodes.addAll(fresh);
+                while (decodes.size() > 400) decodes.poll();
+            }
+            version++;
+        }
+        SlotListener l = listener;
+        if (l != null) l.onSlot(slot, ft4, fresh, early);
+        if (early) {
+            Log.i(TAG, (ft4 ? "FT4" : "FT8") + " early pass: " + got.size() + " ("
+                    + (System.currentTimeMillis() - t0) + " ms)");
+            return;
+        }
+        autoTime(got);
         java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
         c.setTimeInMillis(slot);
         int corr = set != null ? set.ftxTimeCorrMs : 0;

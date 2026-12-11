@@ -79,6 +79,14 @@ public class MainActivity extends Activity {
     private android.widget.ScrollView ftxScroll;
     private int ftxShown = -1;
     private FtxQso qso;
+    private AdifLog adif;
+    private Button txAutoBtn;
+    private TextView logInfo;
+
+    private void updateLogInfo() {
+        if (logInfo != null) logInfo.setText("QSO log (ADIF): " + adif.count() + " QSOs.\nCopy kept in "
+                + AdifLog.where() + " - import it into your logger or upload it to LoTW / QRZ.");
+    }
     private FtxWaterfallView ftxWf;
     private View txBox;
     private Button txOnBtn, txSlotBtn;
@@ -151,7 +159,12 @@ public class MainActivity extends Activity {
         engine = new SpectrumEngine(set, radio);
         ctl = new RadioController(this, set, radio);
         spotFetcher = new SpotFetcher(set);
-        qso = new FtxQso(set, radio, ctl);
+        adif = new AdifLog(this, prefs);
+        qso = new FtxQso(set, radio, ctl, adif);
+        engine.ftx.listener = (slot, ft4, fresh, early) -> ui.post(() -> {
+            qso.onSlot(slot, ft4, fresh, early);
+            if (set.ftxDecode) updateTx();
+        });
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(BG);
@@ -336,7 +349,10 @@ public class MainActivity extends Activity {
         });
         buttonRow.addView(ftxBtn);
         settingsBtn = button("Settings", v ->
-                settingsPanel.setVisibility(settingsPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        {
+            updateLogInfo();
+            settingsPanel.setVisibility(settingsPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        });
         buttonRow.addView(settingsBtn);
 
         topBox = new LinearLayout(this);
@@ -591,6 +607,12 @@ public class MainActivity extends Activity {
             updateTx();
         });
         r1.addView(txSlotBtn);
+        txAutoBtn = smallButton("", v -> {
+            set.ftxAutoSeq = !set.ftxAutoSeq;
+            set.save(prefs);
+            updateTx();
+        });
+        r1.addView(txAutoBtn);
         android.widget.HorizontalScrollView s1 = new android.widget.HorizontalScrollView(this);
         s1.addView(r1);
         box.addView(s1);
@@ -623,6 +645,8 @@ public class MainActivity extends Activity {
         txOnBtn.setText(on ? "TX: ON" : "TX: Off");
         txOnBtn.setBackground(rounded(on ? Color.rgb(200, 40, 40) : BTN));
         txHzText.setText("TX " + qso.txHz + " Hz");
+        txAutoBtn.setText(set.ftxAutoSeq ? "Auto: On" : "Auto: Off");
+        txAutoBtn.setBackground(rounded(set.ftxAutoSeq ? BTN_ON : BTN));
         boolean ft4 = FtxDecoder.isFt4Dial(radio.dialHz);
         txSlotBtn.setText(qso.parity == 0 ? (ft4 ? "Slot 1st" : "Slot 1st (:00/:30)")
                 : (ft4 ? "Slot 2nd" : "Slot 2nd (:15/:45)"));
@@ -633,7 +657,7 @@ public class MainActivity extends Activity {
             txMsgBtn[i].setBackground(rounded(i == qso.selected ? BTN_ON : BTN));
         }
         String n;
-        if (radio.transmitting) n = "Transmitting: " + qso.message(qso.selected);
+        if (radio.transmitting) n = (set.demo ? "Demo TX, radio not keyed: " : "Transmitting: ") + qso.message(qso.selected);
         else if (!radio.txError.isEmpty()) n = radio.txError;
         else if (!qso.note.isEmpty()) n = qso.note;
         else if (on) n = "Next: " + qso.message(qso.selected) + "   (try " + (qso.repeats + 1) + " of " + FtxQso.MAX_REPEATS + ")";
@@ -798,6 +822,11 @@ public class MainActivity extends Activity {
             set.allowTx = v;
             if (!v) qso.setEnabled(false);
         });
+        toggle(col, "FT8/FT4: auto-sequence QSOs (WSJT-X style)", set.ftxAutoSeq, v -> set.ftxAutoSeq = v);
+        logInfo = text("", 15, TEXT);
+        updateLogInfo();
+        logInfo.setPadding(0, dp(8), 0, 0);
+        col.addView(logInfo);
         toggle(col, "FT8/FT4: keep DT near zero automatically", set.ftxAutoTime, v -> set.ftxAutoTime = v);
         Button resetTiming = button("Reset FT8/FT4 timing correction", v -> {
             set.ftxTimeCorrMs = 0;
@@ -1002,7 +1031,7 @@ public class MainActivity extends Activity {
         String st;
         int col;
         if (radio.transmitting) {
-            st = "TRANSMITTING";
+            st = set.demo ? "DEMO TX (radio not keyed)" : "TRANSMITTING";
             col = RED;
         } else if (radio.demo) {
             st = "DEMO signals";
