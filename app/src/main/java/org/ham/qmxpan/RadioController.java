@@ -154,6 +154,7 @@ final class RadioController {
             port.write("TX;");
             radio.transmitting = true;
             Log.i(TAG, "TX start: " + job.text + " @ " + Math.round(job.audioHz) + " Hz");
+            radio.addTx(job.startWallMs - 500, (int) Math.round(job.audioHz), job.text);
             long t0 = job.startWallMs;
             // skip any symbols already past if we are a little late
             for (int k = 0; k < job.tones.length; k++) {
@@ -208,6 +209,7 @@ final class RadioController {
                     haltTx = false;
                     radio.transmitting = true;
                     Log.i(TAG, "DEMO TX (nothing sent): " + tx.text);
+                    radio.addTx(tx.startWallMs - 500, (int) Math.round(tx.audioHz), tx.text);
                     if (tx.symbolSec > 0.1) DemoIqSource.heardTx(tx.text, tx.startWallMs);
                     long end = tx.startWallMs + Math.round(tx.tones.length * tx.symbolSec * 1000);
                     while (running && !haltTx && System.currentTimeMillis() < end) sleep(20);

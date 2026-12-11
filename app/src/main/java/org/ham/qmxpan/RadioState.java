@@ -49,4 +49,35 @@ final class RadioState {
     static boolean isCw(int m) {
         return m == 3 || m == 7;
     }
+
+    /** One FT8/FT4 transmission, for the "My QSOs" window. */
+    static final class TxRecord {
+        final long slotMs;
+        final int hz;
+        final String text;
+
+        TxRecord(long slotMs, int hz, String text) {
+            this.slotMs = slotMs;
+            this.hz = hz;
+            this.text = text;
+        }
+    }
+
+    private final java.util.ArrayList<TxRecord> txLog = new java.util.ArrayList<>();
+    /** Bumped when a transmission is added. */
+    volatile int txVersion;
+
+    void addTx(long slotMs, int hz, String text) {
+        synchronized (txLog) {
+            txLog.add(new TxRecord(slotMs, hz, text));
+            while (txLog.size() > 100) txLog.remove(0);
+        }
+        txVersion++;
+    }
+
+    java.util.List<TxRecord> txSnapshot() {
+        synchronized (txLog) {
+            return new java.util.ArrayList<>(txLog);
+        }
+    }
 }

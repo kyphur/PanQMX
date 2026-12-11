@@ -243,7 +243,7 @@ final class FtxDecoder {
         uc = nu;
         ring[(int) (written % RING)] = (float) (br * uc - bi * us);
         written++;
-        if (written % 1200 == 0 && written >= 2048) waterfallRow();   // 10 rows a second
+        if (written % 1500 == 0 && written >= 2048) waterfallRow();   // 8 rows a second
         if ((written & 1023) == 0) {
             double gg = Math.sqrt(uc * uc + us * us);
             uc /= gg;

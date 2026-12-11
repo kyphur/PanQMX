@@ -76,7 +76,13 @@ public class MainActivity extends Activity {
     private Button viewBtn, spanBtn, settingsBtn, cwBtn, ftxBtn;
     private View ftxPanel;
     private TextView ftxStatus, ftxList;
-    private android.widget.ScrollView ftxScroll;
+    private android.widget.ScrollView ftxScroll, myScroll;
+    private TextView myList, myTitle, dateText, timeText, localDateText, localTimeText;
+    private LinearLayout ftxCols;
+    private FrameLayout displayArea;
+    private int txShown = -1;
+    private String myShownCall = "";
+    private long clockSec = -1;
     private int ftxShown = -1;
     private FtxQso qso;
     private AdifLog adif;
@@ -110,6 +116,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             qso.tick();
+            updateClock();
             updateTopBar();
             overlay.invalidate();
             maybeReopenAudio();
@@ -313,12 +320,28 @@ public class MainActivity extends Activity {
         statusText.setOnClickListener(v -> {   // tap the "IQ mode is OFF" warning to fix it
             if (!radio.demo && radio.catConnected && (radio.looksMono || radio.iq == 0)) ctl.setIq(true);
         });
-        LinearLayout.LayoutParams sp = wrap();
+        statusText.setMaxLines(2);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         sp.leftMargin = dp(16);
         top.addView(statusText, sp);
-
-        View spacer = new View(this);
-        top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        // clocks: UTC and local side by side, each with its date above the time
+        dateText = text("", 13, TEXT);
+        timeText = text("", 16, TEXT);
+        localDateText = text("", 13, TEXT);
+        localTimeText = text("", 16, TEXT);
+        for (TextView[] pair : new TextView[][]{{dateText, timeText}, {localDateText, localTimeText}}) {
+            LinearLayout clock = new LinearLayout(this);
+            clock.setOrientation(LinearLayout.VERTICAL);
+            clock.setGravity(Gravity.CENTER_HORIZONTAL);
+            pair[1].setTypeface(Typeface.DEFAULT_BOLD);
+            pair[0].setSingleLine(true);
+            pair[1].setSingleLine(true);
+            clock.addView(pair[0], wrap());
+            clock.addView(pair[1], wrap());
+            LinearLayout.LayoutParams cp = wrap();
+            cp.leftMargin = dp(14);
+            top.addView(clock, cp);
+        }
 
         topRow = top;
         buttonRow = new LinearLayout(this);
@@ -366,6 +389,13 @@ public class MainActivity extends Activity {
 
         // --- graphics area
         FrameLayout area = new FrameLayout(this);
+        displayArea = area;
+        area.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot) v.post(() -> {
+                ftxPanel.setLayoutParams(ftxPanelParams());
+                ftxWf.setLayoutParams(ftxWfParams());
+            });
+        });
         PanRenderer renderer = new PanRenderer(engine, set, radio, getResources().getDisplayMetrics().density);
         gl = new GLSurfaceView(this);
         gl.setEGLContextClientVersion(3);
@@ -487,6 +517,51 @@ public class MainActivity extends Activity {
         arrangeTopBar();
         ftxPanel.setLayoutParams(ftxPanelParams());
         ftxWf.setLayoutParams(ftxWfParams());
+        arrangeFtxCols();
+    }
+
+    /** The two decode windows: side by side in portrait, stacked in the landscape column. */
+    private void arrangeFtxCols() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        boolean land = m.widthPixels > m.heightPixels;
+        ftxCols.setOrientation(land ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        for (int i = 0; i < ftxCols.getChildCount(); i++) {
+            View c = ftxCols.getChildAt(i);
+            boolean divider = i == 1;
+            LinearLayout.LayoutParams lp = land
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, divider ? dp(2) : 0, divider ? 0 : 1f)
+                    : new LinearLayout.LayoutParams(divider ? dp(2) : 0, ViewGroup.LayoutParams.MATCH_PARENT, divider ? 0 : 1f);
+            if (divider) {
+                if (land) lp.setMargins(0, dp(4), 0, dp(4));
+                else lp.setMargins(dp(6), 0, dp(6), 0);
+            }
+            c.setLayoutParams(lp);
+        }
+    }
+
+    /** Portrait: the decode panel takes the bottom of the display area (waterfall ~42% of the screen). */
+    private int ftxPanelHeight() {
+        android.util.DisplayMetrics m = getResources().getDisplayMetrics();
+        int areaH = displayArea != null && displayArea.getHeight() > 0 ? displayArea.getHeight()
+                : (int) (m.heightPixels * 0.86f);
+        int oldPanel = (int) (m.heightPixels * 0.3f);
+        int wf = (int) ((areaH - oldPanel) * 0.75f);   // the waterfall, 25% shorter than before
+        return Math.max(oldPanel, areaH - wf);
+    }
+
+    private void updateClock() {
+        long sec = System.currentTimeMillis() / 1000;
+        if (sec == clockSec) return;
+        clockSec = sec;
+        java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        c.setTimeInMillis(sec * 1000);
+        dateText.setText(String.format(java.util.Locale.US, "%1$tb %1$te, %1$tY", c));
+        timeText.setText(String.format(java.util.Locale.US, "%02d:%02d:%02d UTC", c.get(java.util.Calendar.HOUR_OF_DAY),
+                c.get(java.util.Calendar.MINUTE), c.get(java.util.Calendar.SECOND)));
+        java.util.Calendar l = java.util.Calendar.getInstance();
+        l.setTimeInMillis(sec * 1000);
+        localDateText.setText(String.format(java.util.Locale.US, "%1$tb %1$te, %1$tY", l));
+        localTimeText.setText(String.format(java.util.Locale.US, "%1$tl:%1$tM %1$Tp %1$tZ", l));
     }
 
     /** The FT waterfall fills the display area not covered by the decode panel. */
@@ -495,7 +570,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
         if (m.widthPixels > m.heightPixels) p.rightMargin = Math.min(dp(560), (int) (m.widthPixels * 0.45f));
-        else p.bottomMargin = (int) (m.heightPixels * 0.3f);
+        else p.bottomMargin = ftxPanelHeight();
         return p;
     }
 
@@ -508,7 +583,7 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT);
             p.gravity = Gravity.END;
         } else {
-            p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (m.heightPixels * 0.3f));
+            p = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ftxPanelHeight());
             p.gravity = Gravity.BOTTOM;
         }
         return p;
@@ -526,18 +601,40 @@ public class MainActivity extends Activity {
         txBox = buildTxControls();
         box.addView(txBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView head = text(" UTC     dB   DT   Hz  Message", 13, Color.rgb(150, 160, 175));
-        head.setTypeface(Typeface.MONOSPACE);
-        head.setPadding(0, dp(4), 0, dp(2));
-        box.addView(head, wrap());
+        ftxCols = new LinearLayout(this);
         ftxScroll = new android.widget.ScrollView(this);
-        ftxList = text("", 15, TEXT);
-        ftxList.setTypeface(Typeface.MONOSPACE);
-        ftxList.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
-        ftxScroll.addView(ftxList);
-        box.addView(ftxScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        ftxList = text("", 14, TEXT);
+        ftxCols.addView(listColumn(text("Band activity", 16, TEXT), ftxScroll, ftxList));
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(70, 82, 100));
+        ftxCols.addView(divider);
+        myScroll = new android.widget.ScrollView(this);
+        myList = text("", 14, TEXT);
+        myTitle = text("My QSOs", 16, AMBER);
+        ftxCols.addView(listColumn(myTitle, myScroll, myList));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        cl.topMargin = dp(4);
+        box.addView(ftxCols, cl);
+        arrangeFtxCols();
         box.setVisibility(View.GONE);
         return box;
+    }
+
+    /** One decode window: title, column heads, then the scrolling list. */
+    private LinearLayout listColumn(TextView title, android.widget.ScrollView sc, TextView list) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        c.addView(title, wrap());
+        TextView head = text(" UTC     dB   DT   Hz  Message", 13, Color.rgb(170, 180, 195));
+        head.setTypeface(Typeface.MONOSPACE);
+        head.setPadding(0, dp(2), 0, dp(2));
+        c.addView(head, wrap());
+        list.setTypeface(Typeface.MONOSPACE);
+        list.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        sc.addView(list);
+        c.addView(sc, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        return c;
     }
 
     /** Labelled text box (dark), saved as you type. */
@@ -671,52 +768,103 @@ public class MainActivity extends Activity {
         FtxDecoder fx = engine.ftx;
         String st = fx.status;
         ftxStatus.setText(st.isEmpty() ? "FT8/FT4: listening..." : st);
-        int ver = fx.version;
-        if (ver == ftxShown) return;
+        int ver = fx.version, txv = radio.txVersion;
+        String me = qso.myCall();
+        if (ver == ftxShown && txv == txShown && me.equals(myShownCall)) return;
         ftxShown = ver;
-        boolean atBottom = ftxScroll.getScrollY() + ftxScroll.getHeight() >= ftxList.getHeight() - dp(40);
-        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
-        java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        txShown = txv;
+        myShownCall = me;
+        myTitle.setText(me.isEmpty() ? "My QSOs (set your callsign in Settings)" : "My QSOs - " + me);
+        boolean atBottom = atBottom(ftxScroll, ftxList), myAtBottom = atBottom(myScroll, myList);
         java.util.List<FtxDecoder.Decode> all = fx.snapshot();
         shownDecodes.clear();
-        int from = Math.max(0, all.size() - 200);
+
+        // left: everything heard
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
         long lastSlot = -1;
-        for (int k = from; k < all.size(); k++) {
+        for (int k = Math.max(0, all.size() - 200); k < all.size(); k++) {
             FtxDecoder.Decode d = all.get(k);
             if (d.slotMs != lastSlot) {
-                if (lastSlot >= 0) {
-                    int s0 = sb.length();
-                    sb.append("\n");
-                    sb.setSpan(new android.text.style.RelativeSizeSpan(0.5f), s0, sb.length(), 0);
-                }
+                if (lastSlot >= 0) slotGap(sb);
                 lastSlot = d.slotMs;
             }
-            cal.setTimeInMillis(d.slotMs);
-            String line = String.format(java.util.Locale.US, "%02d%02d%02d %3d %4.1f %4d  %s\n",
-                    cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE),
-                    cal.get(java.util.Calendar.SECOND), d.snr, d.dt, d.audioHz, d.text);
-            int s0 = sb.length();
-            sb.append(line);
-            String me = qso.myCall();
-            int color = !me.isEmpty() && (" " + d.text + " ").contains(" " + me + " ") ? RED
-                    : d.text.startsWith("CQ ") ? GREEN : TEXT;
-            final FtxDecoder.Decode dd = d;
-            sb.setSpan(new android.text.style.ClickableSpan() {
-                @Override
-                public void onClick(View w) {   // tap a line: answer that station
-                    if (!set.allowTx) return;
-                    if (qso.answer(dd)) updateTx();
-                }
+            appendDecode(sb, d, me);
+        }
 
-                @Override
-                public void updateDrawState(android.text.TextPaint tp) {
-                    tp.setColor(color);
-                    tp.setUnderlineText(false);
-                }
-            }, s0, sb.length() - 1, 0);
+        // right: what we sent, and what was sent to us, in time order
+        java.util.List<Object> mine = new java.util.ArrayList<>(radio.txSnapshot());
+        if (!me.isEmpty()) {
+            for (FtxDecoder.Decode d : all) {
+                if ((" " + d.text + " ").contains(" " + me + " ") && !me.equals(FtxQso.sender(d.text))) mine.add(d);
+            }
+        }
+        mine.sort((x, y) -> Long.compare(slotOf(x), slotOf(y)));
+        android.text.SpannableStringBuilder rb = new android.text.SpannableStringBuilder();
+        lastSlot = -1;
+        for (Object o : mine) {
+            long sl = slotOf(o);
+            if (sl != lastSlot) {
+                if (lastSlot >= 0) slotGap(rb);
+                lastSlot = sl;
+            }
+            if (o instanceof FtxDecoder.Decode) {
+                appendDecode(rb, (FtxDecoder.Decode) o, me);
+            } else {
+                RadioState.TxRecord t = (RadioState.TxRecord) o;
+                int s0 = rb.length();
+                rb.append(String.format(java.util.Locale.US, "%s %-8s %4d  %s\n", hhmmss(t.slotMs), "  TX", t.hz, t.text));
+                rb.setSpan(new android.text.style.ForegroundColorSpan(AMBER), s0, rb.length() - 1, 0);
+            }
         }
         ftxList.setText(sb);
+        myList.setText(rb);
         if (atBottom) ftxScroll.post(() -> ftxScroll.fullScroll(View.FOCUS_DOWN));
+        if (myAtBottom) myScroll.post(() -> myScroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private boolean atBottom(android.widget.ScrollView s, TextView t) {
+        return s.getScrollY() + s.getHeight() >= t.getHeight() - dp(40);
+    }
+
+    private static long slotOf(Object o) {
+        return o instanceof FtxDecoder.Decode ? ((FtxDecoder.Decode) o).slotMs : ((RadioState.TxRecord) o).slotMs;
+    }
+
+    private static String hhmmss(long ms) {
+        java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        c.setTimeInMillis(ms);
+        return String.format(java.util.Locale.US, "%02d%02d%02d", c.get(java.util.Calendar.HOUR_OF_DAY),
+                c.get(java.util.Calendar.MINUTE), c.get(java.util.Calendar.SECOND));
+    }
+
+    /** A half-height blank line between time slots. */
+    private static void slotGap(android.text.SpannableStringBuilder sb) {
+        int s0 = sb.length();
+        sb.append("\n");
+        sb.setSpan(new android.text.style.RelativeSizeSpan(0.5f), s0, sb.length(), 0);
+    }
+
+    /** One decoded line; tap it to answer that station. */
+    private void appendDecode(android.text.SpannableStringBuilder sb, FtxDecoder.Decode d, String me) {
+        String line = String.format(java.util.Locale.US, "%s %3d %4.1f %4d  %s\n",
+                hhmmss(d.slotMs), d.snr, d.dt, d.audioHz, d.text);
+        int s0 = sb.length();
+        sb.append(line);
+        int color = !me.isEmpty() && (" " + d.text + " ").contains(" " + me + " ") ? RED
+                : d.text.startsWith("CQ ") ? GREEN : TEXT;
+        sb.setSpan(new android.text.style.ClickableSpan() {
+            @Override
+            public void onClick(View w) {
+                if (!set.allowTx) return;
+                if (qso.answer(d)) updateTx();
+            }
+
+            @Override
+            public void updateDrawState(android.text.TextPaint tp) {
+                tp.setColor(color);
+                tp.setUnderlineText(false);
+            }
+        }, s0, sb.length() - 1, 0);
     }
 
     /** Panel for the digit picked in the frequency readout: label, up/down, close, then 0-9. */
