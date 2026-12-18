@@ -1,5 +1,24 @@
 # Release notes
 
+## Unreleased (since v0.5)
+
+### New
+- **Speaker button** (2026-12-17): plays the received signal on the tablet's own speaker, so you can listen while the QMX's audio goes to the app over USB.
+  - The audio is demodulated from the I/Q stream: CW is played through a narrow filter at your CW pitch, and SSB through a voice-width filter on the correct sideband.
+  - Automatic level control keeps the volume steady.
+  - Safety: playback is locked to the built-in speaker. If Android tries to send it anywhere else (for example back to the radio over USB), it is muted. It is also muted while the radio is transmitting.
+  - The setting is remembered between sessions.
+- **FT8/FT4 auto-sequencing** (2026-12-11): CQ → grid → report → R+report → RR73 → 73, as in WSJT-X.
+  - When you call CQ, it answers the strongest caller, and it stops when the QSO is complete.
+  - An early decode pass just before the end of each slot lets replies go out in the very next slot.
+  - The **Auto: On/Off** button is in the TX row and in Settings.
+- **ADIF log** (2026-12-11): a QSO is logged when RR73 or 73 is sent or received. The log is copied to `Download/PanQMX/PanQMX_log.adi`.
+- **FT panel** (2026-12-11): WSJT-X style **Band activity** and **My QSOs** windows; a shorter, slower FT waterfall; UTC and local clocks in the top bar.
+- **Demo mode:** a simulated station, K5DMO, answers your CQ or your reply to its CQ. In demo mode the TX label reads "radio not keyed".
+
+### Improved
+- **CW decoder learns each sender's letter spacing.** Many operators leave shorter gaps between letters than the textbook 3 dots. Those used to run letters together into garbage. The decoder now learns each station's own gap between letters and words, so it copies hand-sent and bug-sent CW much better.
+
 ## v0.5: FT8/FT4 (2026-12-09)
 
 ### New

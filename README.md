@@ -28,6 +28,7 @@ Developed and tested on a Samsung Galaxy Tab S9 (SM-X710) with a QMX.
 - **Band-plan bar:** US FCC segments for your licence class, an out-of-band warning, and FT8/FT4 markers.
 - **Spot tags:** spots from DX Summit, POTA and WWFF are drawn on the display. Tap a tag to tune to it.
 - **Display tools:** a peak-hold line, automatic I/Q balance and spur hiding.
+- **Speaker:** the **Speaker** button plays the signal you are tuned to on the tablet's own speaker. CW is played through a narrow filter at your CW pitch, and SSB on the correct sideband. The volume levels itself. For safety, the sound only ever goes to the built-in speaker, never back to the radio over USB, and it is muted while the radio transmits.
 
 ### IQ mode control
 - Turns the QMX's IQ mode on over CAT when the app connects.
@@ -39,6 +40,7 @@ Developed and tested on a Samsung Galaxy Tab S9 (SM-X710) with a QMX.
 - Each line shows the frequency, a *possible* callsign picked out of the text, and the speed in WPM.
 - Tap a line to tune to that signal. Long-press to clear the lines.
 - Rejects key clicks and the skirts of strong signals, so junk channels are not shown.
+- Learns each sender's own spacing between letters and words, so CW from operators who run their letters close together still copies cleanly.
 - Amber diamonds on the spectrum mark the signals being decoded.
 
 ### FT8 / FT4
@@ -53,6 +55,9 @@ Developed and tested on a Samsung Galaxy Tab S9 (SM-X710) with a QMX.
   - Tap a clear spot to set your transmit frequency.
 - **Standard messages, Tx1–Tx6, as in WSJT-X:**
   - Tap a decoded line to answer that station. PanQMX fills in the messages and picks the next one and the opposite time slot.
+- **Auto-sequencing:** steps through a whole QSO by itself (CQ → grid → report → R+report → RR73 → 73), answering the strongest caller to your CQ. Turn it on with **Auto** in the TX row.
+- **Band activity / My QSOs** windows, as in WSJT-X, and UTC and local clocks in the top bar.
+- **ADIF log:** each completed QSO is saved and copied to `Download/PanQMX/PanQMX_log.adi`, ready to import into your logging program.
 - **Transmit (experimental):** the tones are sent through the QMX's own `TA` command in DIGI mode, so no audio cable is used.
 
 ---
@@ -80,10 +85,11 @@ Developed and tested on a Samsung Galaxy Tab S9 (SM-X710) with a QMX.
    - your callsign and 4-character grid square (needed for FT8/FT4 transmit)
    - the CW pitch to match the QMX sidetone (default 600 Hz)
 4. **CW decode:** tap **CW decode** in the top bar.
-5. **FT8:**
+5. **Listen:** tap **Speaker** to hear the signal on the tablet speaker.
+6. **FT8:**
    1. Pick a band and put the QMX in DIGI mode (tap the mode chip).
    2. Tap **FT8**. Decodes appear after the first full 15-second slot.
-6. **No radio?** Turn on **Demo signals** in Settings to see the app work with simulated stations.
+7. **No radio?** Turn on **Demo signals** in Settings to see the app work with simulated stations.
 
 ## Transmit safety
 
@@ -122,16 +128,19 @@ On Windows, if `java` is not on your path, point `JAVA_HOME` at Android Studio's
 | `PanRenderer.java`, `SpectrumView.java`, `OverlayView.java` | 3D/2D spectrum, waterfall and overlays (OpenGL ES 3) |
 | `CatPort.java`, `RadioController.java`, `RadioState.java` | USB serial CAT link to the QMX; frequency, mode, IQ and transmit |
 | `CwDecoder.java`, `CwSkimmer.java`, `CallGuess.java` | CW decoding of up to 8 signals and callsign picking |
-| `FtxDecoder.java`, `FtxQso.java`, `FtxWaterfallView.java` | FT8/FT4 receive, Tx1–Tx6 messages and timing, Wide Graph |
+| `AudioMonitor.java` | Speaker: demodulates CW/SSB from the I/Q stream for the tablet speaker |
+| `FtxDecoder.java`, `FtxQso.java`, `FtxWaterfallView.java` | FT8/FT4 receive, Tx1–Tx6 messages, auto-sequencing and timing, Wide Graph |
+| `AdifLog.java` | ADIF log of completed QSOs |
 | `BandPlan.java`, `SpotFetcher.java` | US band plan; DX Summit, POTA and WWFF spots |
 | `app/src/main/cpp/` | JNI wrapper around ft8_lib |
 
 ## Roadmap
 
 - [ ] On-air FT8/FT4 transmit test
-- [ ] Automatic sequencing through a QSO (as in WSJT-X)
+- [x] Automatic sequencing through a QSO (as in WSJT-X)
 - [ ] Editable transmit messages
-- [ ] ADIF logging
+- [x] ADIF logging
+- [x] Receiver audio on the tablet speaker
 - [ ] More screenshots (panadapter, CW skimmer)
 
 ## Credits
