@@ -42,6 +42,8 @@ final class SpectrumEngine {
     final CwSkimmer cw = new CwSkimmer();
     /** FT8/FT4 decoder, fed from the same stream (when switched on). */
     final FtxDecoder ftx = new FtxDecoder();
+    /** Receiver audio on the tablet speaker (null until the activity sets it). */
+    volatile AudioMonitor mon;
     private volatile Source source;
     private volatile boolean running;
     private Thread thread;
@@ -172,6 +174,9 @@ final class SpectrumEngine {
                 ftWasOn = ftOn;
             }
             if (ftOn) ftx.setMix(set.dialRel(radio.mode));
+            AudioMonitor mo = mon;
+            boolean monOn = mo != null && mo.on && !mono;
+            if (monOn) mo.setup(set.ifOffsetHz, radio.mode, set.cwPitchHz);
             double p = eIQ / eII;
             double varQ = eQQ - eIQ * eIQ / eII;
             double g = varQ > 1e-24 ? Math.sqrt(eII / varQ) : 1;
@@ -193,6 +198,7 @@ final class SpectrumEngine {
                 if (bal) q = (q - p * i) * g;
                 if (cwOn) cw.sample(i, q);
                 if (ftOn) ftx.feed(i, q);
+                if (monOn) mo.feed(i, q);
                 ringI[w] = (float) i;
                 ringQ[w] = (float) q;
                 w = (w + 1) % N;
@@ -205,6 +211,7 @@ final class SpectrumEngine {
             if (eQQ < 1e-12) eQQ = 1e-12;
 
             if (ftOn) ftx.endBlock(readMs, radio.dialHz);
+            if (mo != null) mo.endBlock(radio.transmitting);
 
             // --- spectrum
             for (int k = 0; k < N; k++) {

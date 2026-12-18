@@ -73,7 +73,8 @@ public class MainActivity extends Activity {
     private FreqDisplay freqView;
     private View digitPanel;
     private Button[] digitBtns;
-    private Button viewBtn, spanBtn, settingsBtn, cwBtn, ftxBtn;
+    private Button viewBtn, spanBtn, settingsBtn, cwBtn, ftxBtn, spkBtn;
+    private AudioMonitor monitor;
     private View ftxPanel;
     private TextView ftxStatus, ftxList;
     private android.widget.ScrollView ftxScroll, myScroll;
@@ -164,6 +165,9 @@ public class MainActivity extends Activity {
 
         am = getSystemService(AudioManager.class);
         engine = new SpectrumEngine(set, radio);
+        monitor = new AudioMonitor(getSystemService(AudioManager.class));
+        monitor.on = prefs.getBoolean("speaker", false);
+        engine.mon = monitor;
         ctl = new RadioController(this, set, radio);
         spotFetcher = new SpotFetcher(set);
         adif = new AdifLog(this, prefs);
@@ -221,6 +225,7 @@ public class MainActivity extends Activity {
         resumed = false;
         ui.removeCallbacks(tick);
         engine.stop();
+        monitor.close();
         spotFetcher.stop();
         radio.audioConnected = false;
         ctl.stop();
@@ -371,6 +376,13 @@ public class MainActivity extends Activity {
             updateTopBar();
         });
         buttonRow.addView(ftxBtn);
+        spkBtn = button("", v -> {
+            monitor.error = null;
+            monitor.on = !monitor.on;
+            prefs.edit().putBoolean("speaker", monitor.on).apply();
+            updateTopBar();
+        });
+        buttonRow.addView(spkBtn);
         settingsBtn = button("Settings", v ->
         {
             updateLogInfo();
@@ -1169,6 +1181,12 @@ public class MainActivity extends Activity {
         String ftName = FtxDecoder.isFt4Dial(radio.dialHz) ? "FT4" : "FT8";
         ftxBtn.setText(set.ftxDecode ? ftName + ": On" : "FT8/FT4: Off");
         ftxBtn.setBackground(rounded(set.ftxDecode ? BTN_ON : BTN));
+        if (monitor.error != null && prefs.getBoolean("speaker", false)) {
+            prefs.edit().putBoolean("speaker", false).apply();
+            android.widget.Toast.makeText(this, monitor.error, android.widget.Toast.LENGTH_LONG).show();
+        }
+        spkBtn.setText(monitor.on ? "Speaker: On" : "Speaker: Off");
+        spkBtn.setBackground(rounded(monitor.on ? BTN_ON : BTN));
         ftxPanel.setVisibility(set.ftxDecode ? View.VISIBLE : View.GONE);
         ftxWf.setVisibility(set.ftxDecode ? View.VISIBLE : View.GONE);
         if (set.ftxDecode) ftxWf.invalidate();
